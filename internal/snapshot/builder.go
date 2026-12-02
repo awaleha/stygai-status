@@ -1,0 +1,112 @@
+package snapshot
+
+import (
+	"context"
+	"log/slog"
+	"sync/atomic"
+	"time"
+
+	"github.com/awaleha/stygai-status/internal/docker"
+	"github.com/awaleha/stygai-status/internal/healthchecks"
+	"github.com/awaleha/stygai-status/internal/system"
+	"github.com/awaleha/stygai-status/internal/zfs"
+)
+
+type Deps struct {
+	System func() (system.Stats, error)
+	ZFS    func(context.Context) (zfs.Pool, error)
+	Backup func(context.Context, string) (healthchecks.Check, error)
+	Docker func(context.Context) ([]docker.Container, error)
+}
+
+type Raw struct {
+	System   *system.Stats
+	ZFS      *zfs.Pool
+	Backup   *healthchecks.Check
+	Docker   []docker.Container
+	DockerOK bool
+	// Host *host.Stats   // A4
+	// Care *care.Stats   // A5
+}
+
+type TickerFunc func(Raw) []TickerStory
+
+type Builder struct {
+	version string
+	seq     atomic.Uint64
+	deps    Deps
+	log     *slog.Logger
+	Ticker  TickerFunc
+}
+
+func NewBuilder(version string, deps Deps, log *slog.Logger) *Builder {
+	return &Builder{version: version, deps: deps, log: log}
+}
+
+func (b *Builder) collect(ctx context.Context) Raw {
+	// call each dep exactly once; on error log and leave the raw field empty
+
+	r := Raw{}
+	s, err := b.deps.System()
+	if err != nil {
+		b.log.Error("system collect failed", "err", err)
+	} else {
+		r.System = &s
+	}
+
+	z, err := b.deps.ZFS(ctx)
+	if err != nil {
+		b.log.Error("zfs collect failed", "err", err)
+	} else {
+		r.ZFS = &z
+	}
+
+	p, err := b.deps.Backup(ctx, "oldtown-restic")
+	if err != nil {
+		b.log.Error("backups collect failed", "err", err)
+	} else {
+		r.Backup = &p
+	}
+
+	d, err := b.deps.Docker(ctx)
+	if err != nil {
+		b.log.Error("docker collect failed", "err", err)
+	} else {
+		r.Docker = d
+		r.DockerOK = true
+	}
+
+	return r
+}
+
+func projectFooter(raw Raw) *Footer {
+	// system -> uptime; zfs -> pool_health; backup -> backup_last_success
+	// any survived -> &Footer{}; none -> nil
+	f := &Footer{}
+	if raw.System != nil {
+		u := raw.System.Uptime
+		f.Uptime = &u
+	}
+	if raw.ZFS != nil {
+		z := raw.ZFS.Health
+		f.PoolHealth = &z
+	}
+	if raw.Backup != nil && raw.Backup.LastPing != nil {
+		t := raw.Backup.LastPing.UTC()
+		f.BackupLastSuccess = &t
+	}
+	if f.Empty() {
+		f = nil
+	}
+	return f
+}
+
+func (b *Builder) Build(ctx context.Context) Snapshot {
+	raw := b.collect(ctx)
+	s := Snapshot{Schema: 2, Seq: b.seq.Add(1), GeneratedAt: time.Now().UTC(), Version: b.version}
+	s.Footer = projectFooter(raw)
+	if b.Ticker != nil {
+		s.Ticker = b.Ticker(raw)
+	}
+	return s
+}
