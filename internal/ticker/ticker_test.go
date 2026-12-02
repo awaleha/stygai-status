@@ -1,0 +1,250 @@
+package ticker
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/awaleha/stygai-status/internal/docker"
+	"github.com/awaleha/stygai-status/internal/healthchecks"
+	"github.com/awaleha/stygai-status/internal/snapshot"
+	"github.com/awaleha/stygai-status/internal/system"
+	"github.com/awaleha/stygai-status/internal/zfs"
+)
+
+// fullRaw is a complete base pass: all four collectors succeeded.
+func fullRaw() snapshot.Raw {
+	lastPing := time.Now().Add(-8 * time.Hour)
+	lastScrub := time.Now().Add(-7 * 24 * time.Hour)
+	freeTiB := 10.4
+	free := uint64(freeTiB * float64(1<<40))
+	return snapshot.Raw{
+		System: &system.Stats{
+			Uptime:  22 * 24 * 3600,
+			CPUPct:  4,
+			LoadAvg: system.Loads{Load1: 0.7},
+		},
+		ZFS: &zfs.Pool{
+			Health:    "ONLINE",
+			CapPct:    12,
+			FreeBytes: free,
+			LastScrub: &lastScrub,
+		},
+		Backup: &healthchecks.Check{Status: "up", LastPing: &lastPing},
+		Docker: []docker.Container{
+			{Name: "homepage", State: "running", Health: "healthy"},
+			{Name: "healthchecks", State: "running", Health: ""},
+		},
+		DockerOK: true,
+	}
+}
+
+func storyKeys(stories []snapshot.TickerStory) []string {
+	keys := make([]string, len(stories))
+	for i, s := range stories {
+		keys[i] = s.Key
+	}
+	return keys
+}
+
+func story(t *testing.T, stories []snapshot.TickerStory, key string) snapshot.TickerStory {
+	t.Helper()
+	for _, s := range stories {
+		if s.Key == key {
+			return s
+		}
+	}
+	t.Fatalf("story %q missing from %v", key, storyKeys(stories))
+	return snapshot.TickerStory{}
+}
+
+func findItem(s snapshot.TickerStory, key string) (snapshot.TickerItem, bool) {
+	for _, it := range s.Items {
+		if it.Key == key {
+			return it, true
+		}
+	}
+	return snapshot.TickerItem{}, false
+}
+
+func item(t *testing.T, s snapshot.TickerStory, key string) snapshot.TickerItem {
+	t.Helper()
+	it, ok := findItem(s, key)
+	if !ok {
+		t.Fatalf("item %q missing from story %q", key, s.Key)
+	}
+	return it
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }
+
+func TestBuildStoriesFixedOrder(t *testing.T) {
+	stories := Build(fullRaw())
+	want := []string{"machine", "hoard", "care", "lore"}
+	if got := storyKeys(stories); !slices.Equal(got, want) {
+		t.Fatalf("stories = %v, want %v", got, want)
+	}
+	for _, s := range stories {
+		if s.Label != s.Key {
+			t.Errorf("story %q label = %q, want %q", s.Key, s.Label, s.Key)
+		}
+		if len(s.Items) == 0 {
+			t.Errorf("story %q has no items; empty stories should be dropped", s.Key)
+		}
+		if len(s.Items) > maxItems {
+			t.Errorf("story %q has %d items, want at most %d", s.Key, len(s.Items), maxItems)
+		}
+	}
+}
+
+func TestBuildOmission(t *testing.T) {
+	t.Run("zfs nil drops hoard and only the scrub item from care", func(t *testing.T) {
+		raw := fullRaw()
+		raw.ZFS = nil
+		stories := Build(raw)
+		if got, want := storyKeys(stories), []string{"machine", "care", "lore"}; !slices.Equal(got, want) {
+			t.Fatalf("stories = %v, want %v", got, want)
+		}
+		care := story(t, stories, "care")
+		if _, ok := findItem(care, "scrub"); ok {
+			t.Error("scrub item present with nil ZFS")
+		}
+		if _, ok := findItem(care, "backup"); !ok {
+			t.Error("backup item missing with nil ZFS")
+		}
+	})
+
+	t.Run("system nil drops machine and lore only", func(t *testing.T) {
+		raw := fullRaw()
+		raw.System = nil
+		stories := Build(raw)
+		if got, want := storyKeys(stories), []string{"hoard", "care"}; !slices.Equal(got, want) {
+			t.Fatalf("stories = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("docker failed omits containers only", func(t *testing.T) {
+		raw := fullRaw()
+		raw.DockerOK = false
+		care := story(t, Build(raw), "care")
+		if _, ok := findItem(care, "containers"); ok {
+			t.Error("containers item present with DockerOK false")
+		}
+		if _, ok := findItem(care, "backup"); !ok {
+			t.Error("backup item missing")
+		}
+	})
+
+	t.Run("all nil yields no stories", func(t *testing.T) {
+		if stories := Build(snapshot.Raw{}); len(stories) != 0 {
+			t.Fatalf("stories = %v, want none", storyKeys(stories))
+		}
+	})
+}
+
+func TestNeverValues(t *testing.T) {
+	raw := fullRaw()
+	raw.Backup.LastPing = nil
+	raw.ZFS.LastScrub = nil
+	stories := Build(raw)
+
+	backup := item(t, story(t, stories, "care"), "backup")
+	if backup.Value != "never" || backup.Unit != "" || backup.Tone != "" {
+		t.Errorf("backup = %+v, want value never with no unit and no tone (status up)", backup)
+	}
+	scrub := item(t, story(t, stories, "care"), "scrub")
+	if scrub.Value != "never" || scrub.Unit != "" || scrub.Tone != "" {
+		t.Errorf("scrub = %+v, want value never with no unit and no tone", scrub)
+	}
+}
+
+func TestItemFormatting(t *testing.T) {
+	stories := Build(fullRaw())
+
+	machine := story(t, stories, "machine")
+	load := item(t, machine, "load")
+	if load.Value != "0.7" || load.Unit != "" {
+		t.Errorf("load = %+v, want 0.7 with no unit", load)
+	}
+	cpu := item(t, machine, "cpu")
+	if cpu.Value != "4" || cpu.Unit != "%" {
+		t.Errorf("cpu = %+v, want 4 %%", cpu)
+	}
+
+	hoard := story(t, stories, "hoard")
+	pool := item(t, hoard, "pool")
+	if pool.Value != "12" || pool.Unit != "%" || pool.Label != "pool" {
+		t.Errorf("pool = %+v, want 12 %% labelled pool", pool)
+	}
+	free := item(t, hoard, "free")
+	if free.Value != "10.4" || free.Unit != "TB" {
+		t.Errorf("free = %+v, want 10.4 TB", free)
+	}
+
+	containers := item(t, story(t, stories, "care"), "containers")
+	if containers.Value != "2/2" {
+		t.Errorf("containers = %+v, want 2/2", containers)
+	}
+
+	up := item(t, story(t, stories, "lore"), "up")
+	if up.Value != "22" || up.Unit != "d" {
+		t.Errorf("up = %+v, want 22 d", up)
+	}
+}
+
+func TestNoPoolName(t *testing.T) {
+	for _, s := range Build(fullRaw()) {
+		fields := []string{s.Key, s.Label}
+		for _, it := range s.Items {
+			fields = append(fields, it.Key, it.Label, it.Value, it.Unit, it.Tone)
+		}
+		for _, f := range fields {
+			if strings.Contains(strings.ToLower(f), "stag") {
+				t.Errorf("payload carries the pool name: %q", f)
+			}
+		}
+	}
+}
+
+func TestToneHelpers(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"pool online", poolTone("ONLINE"), ""},
+		{"pool degraded", poolTone("DEGRADED"), "alarm"},
+		{"free at 1 TiB", freeTone(1 << 40), ""},
+		{"free under 1 TiB", freeTone(1<<40 - 1), "warn"},
+		{"backup status down", backupTone("down", nil, now), "alarm"},
+		{"backup up, never pinged", backupTone("up", nil, now), ""},
+		{"backup 25h", backupTone("up", ptrTime(now.Add(-25*time.Hour)), now), ""},
+		{"backup 27h", backupTone("up", ptrTime(now.Add(-27*time.Hour)), now), "alarm"},
+		{"scrub fresh", scrubTone(0, 0, true), ""},
+		{"scrub 15d", scrubTone(15, 0, true), "warn"},
+		{"scrub errors", scrubTone(0, 3, true), "alarm"},
+		{"scrub never with errors", scrubTone(0, 3, false), "alarm"},
+		{"containers healthy", containersTone(0), ""},
+		{"containers unhealthy", containersTone(1), "alarm"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.got != tc.want {
+				t.Errorf("got %q, want %q", tc.got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCapItems(t *testing.T) {
+	six := make([]snapshot.TickerItem, 6)
+	if got := capItems(six); len(got) != maxItems {
+		t.Errorf("capItems(6) = %d items, want %d", len(got), maxItems)
+	}
+	three := make([]snapshot.TickerItem, 3)
+	if got := capItems(three); len(got) != 3 {
+		t.Errorf("capItems(3) = %d items, want 3", len(got))
+	}
+}

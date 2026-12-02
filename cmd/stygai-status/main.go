@@ -19,6 +19,7 @@ import (
 	"github.com/awaleha/stygai-status/internal/healthchecks"
 	"github.com/awaleha/stygai-status/internal/snapshot"
 	"github.com/awaleha/stygai-status/internal/system"
+	"github.com/awaleha/stygai-status/internal/ticker"
 	"github.com/awaleha/stygai-status/internal/zfs"
 	"github.com/joho/godotenv"
 )
@@ -136,6 +137,7 @@ func main() {
 		Backup: hc.Check,
 		Docker: docker.List,
 	}, slog.Default())
+	builder.Ticker = ticker.Build
 	mux := newMux(builder)
 
 	srv := &http.Server{
