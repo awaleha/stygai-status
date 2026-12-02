@@ -3,40 +3,41 @@ package snapshot
 import "time"
 
 type Snapshot struct {
-	Schema      int       `json:"schema"`
-	Seq         uint64    `json:"seq"`
-	GeneratedAt time.Time `json:"generated_at"`
-	Version     string    `json:"version"`
-	System      *System   `json:"system"`
-	ZFS         *ZFS      `json:"zfs"`
-	Backups     *Backups  `json:"backups"`
-	Docker      *Docker   `json:"docker"`
+	Schema      int           `json:"schema"`
+	Seq         uint64        `json:"seq"`
+	GeneratedAt time.Time     `json:"generated_at"`
+	Version     string        `json:"version"`
+	Footer      *Footer       `json:"footer"`
+	Ticker      []TickerStory `json:"ticker,omitempty"`
 }
 
-type System struct {
-	Uptime uint64  `json:"uptime"`
-	CPUPct float64 `json:"cpu_pct"`
+type Footer struct {
+	Uptime            *uint64    `json:"uptime"`
+	PoolHealth        *string    `json:"pool_health"`
+	BackupLastSuccess *time.Time `json:"backup_last_success"`
 }
 
-type ZFS struct {
-	Health    string     `json:"health"`
-	NextScrub *time.Time `json:"next_scrub"`
+type TickerItem struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Value string `json:"value"`
+	Unit  string `json:"unit,omitempty"`
+	Tone  string `json:"tone,omitempty"` // ok, warn, alarm
 }
 
-type Backups struct {
-	Status      string     `json:"status"`
-	LastSuccess *time.Time `json:"last_success"`
+type TickerStory struct {
+	Key   string       `json:"key"`
+	Label string       `json:"label"`
+	Items []TickerItem `json:"items"`
 }
 
-type Docker struct {
-	Total     int `json:"total"`
-	Running   int `json:"running"`
-	Unhealthy int `json:"unhealthy"`
-}
-
-// Empty reports whether every section is nil. M2's publisher uses it to avoid
-// overwriting a good KV snapshot with an all-null one.
 func (s Snapshot) Empty() bool {
+	return s.Footer.Empty() && len(s.Ticker) == 0
+}
 
-	return s.System == nil && s.ZFS == nil && s.Backups == nil && s.Docker == nil
+func (f *Footer) Empty() bool {
+	if f == nil {
+		return true
+	}
+	return f.Uptime == nil && f.PoolHealth == nil && f.BackupLastSuccess == nil
 }
