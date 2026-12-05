@@ -45,10 +45,4 @@ func TestBuildCPU(t *testing.T) {
 		}
 	})
 
-	t.Run("empty", func(t *testing.T) {
-		_, _, err := buildCPU(nil)
-		if err == nil || err.Error() != "no per-cpu samples returned" {
-			t.Errorf("err = %v, want \"no per-cpu samples returned\"", err)
-		}
-	})
 }

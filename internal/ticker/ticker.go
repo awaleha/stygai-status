@@ -33,12 +33,55 @@ func Build(raw snapshot.Raw) []snapshot.TickerStory {
 
 func machineStory(raw snapshot.Raw) snapshot.TickerStory {
 	items := make([]snapshot.TickerItem, 0, 5)
-	if raw.System != nil {
-		items = append(items,
-			snapshot.TickerItem{Key: "load", Label: "load", Value: fmt.Sprintf("%.1f", raw.System.LoadAvg.Load1)},
-			snapshot.TickerItem{Key: "cpu", Label: "cpu", Value: fmt.Sprintf("%.0f", raw.System.CPUPct), Unit: "%"},
-		)
+
+	if raw.Host != nil && raw.Host.CPUTempC != nil {
+		t := *raw.Host.CPUTempC
+		items = append(items, snapshot.TickerItem{
+			Key:   "temp",
+			Label: "temp",
+			Value: fmt.Sprintf("%.0f", t),
+			Unit:  "°C",
+			Tone:  tempTone(t),
+		})
 	}
+
+	if raw.Host != nil && raw.Host.MemPressurePct != nil {
+		items = append(items, snapshot.TickerItem{
+			Key:   "pressure",
+			Label: "mem pressure",
+			Value: fmt.Sprintf("%.1f", *raw.Host.MemPressurePct),
+			Unit:  "%",
+		})
+	}
+
+	if raw.System != nil {
+		items = append(items, snapshot.TickerItem{
+			Key:   "load",
+			Label: "load",
+			Value: fmt.Sprintf("%.1f", raw.System.LoadAvg.Load1),
+		})
+	}
+
+	if raw.Host != nil && raw.Host.MemAvailPct != nil {
+		p := *raw.Host.MemAvailPct
+		items = append(items, snapshot.TickerItem{
+			Key:   "ram",
+			Label: "ram",
+			Value: fmt.Sprintf("%.0f", p),
+			Unit:  "%",
+			Tone:  ramTone(p),
+		})
+	}
+
+	if raw.System != nil {
+		items = append(items, snapshot.TickerItem{
+			Key:   "cpu",
+			Label: "cpu",
+			Value: fmt.Sprintf("%.0f", raw.System.CPUPct),
+			Unit:  "%",
+		})
+	}
+
 	return snapshot.TickerStory{Key: "machine", Label: "machine", Items: capItems(items)}
 }
 
@@ -61,6 +104,14 @@ func hoardStory(raw snapshot.Raw) snapshot.TickerStory {
 				Tone:  freeTone(raw.ZFS.FreeBytes),
 			},
 		)
+	}
+	if raw.Host != nil && raw.Host.ARCHitPct != nil {
+		items = append(items, snapshot.TickerItem{
+			Key:   "arc",
+			Label: "arc",
+			Value: fmt.Sprintf("%.0f", *raw.Host.ARCHitPct),
+			Unit:  "%",
+		})
 	}
 	return snapshot.TickerStory{Key: "hoard", Label: "hoard", Items: capItems(items)}
 }
@@ -172,6 +223,20 @@ func scrubTone(days, errors int, hasScrub bool) string {
 func containersTone(unhealthy int) string {
 	if unhealthy > 0 {
 		return "alarm"
+	}
+	return ""
+}
+
+func tempTone(c float64) string {
+	if c > 80 {
+		return "alarm"
+	}
+	return ""
+}
+
+func ramTone(availPct float64) string {
+	if availPct < 10 {
+		return "warn"
 	}
 	return ""
 }

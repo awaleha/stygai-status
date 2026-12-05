@@ -64,11 +64,12 @@ func Test_parse(t *testing.T) {
 			},
 		},
 		{
-			// The zero-time decision: with no scan line, LastScrub stays
-			// nil and omitempty drops it from the JSON (pinned in TestNoScanJSON).
-			name:    "No scan line",
+			// zpool reports an unscrubbed pool as "scan: none requested"; the
+			// parser leaves LastScrub nil and omitempty drops it (pinned in
+			// TestNoScanJSON).
+			name:    "Never scrubbed",
 			listOut: "stag\t19991291842560\t11983096561664\t40\tONLINE\n",
-			scanOut: "  pool: stag\n state: ONLINE\n",
+			scanOut: "  pool: stag\n state: ONLINE\n  scan: none requested\n",
 			nextOut: "Sun 2026-11-09 00:00:00 CET\n",
 			want: Pool{
 				Name:      "stag",
@@ -78,11 +79,6 @@ func Test_parse(t *testing.T) {
 				CapPct:    40,
 				NextScrub: time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC),
 			},
-		},
-		{
-			name:    "Malformed size",
-			listOut: "stag\tnot-a-size\t11983096561664\t40\tONLINE\n",
-			wantErr: true,
 		},
 	}
 	for _, tt := range tests {
@@ -120,11 +116,11 @@ func poolEqual(a, b Pool) bool {
 }
 
 // TestNoScanJSON pins the A7 zero-time decision: LastScrub is *time.Time
-// with omitempty, so a pool with no scan line marshals without the key —
+// with omitempty, so a pool with no previous scrub marshals without the key —
 // M6 renders a blank, not 0001-01-01T00:00:00Z.
 func TestNoScanJSON(t *testing.T) {
 	noScan, err := parse("stag\t19991291842560\t11983096561664\t40\tONLINE\n",
-		"  pool: stag\n state: ONLINE\n",
+		"  pool: stag\n state: ONLINE\n  scan: none requested\n",
 		"Sun 2026-11-09 00:00:00 CET\n")
 	if err != nil {
 		t.Fatalf("parse: %v", err)

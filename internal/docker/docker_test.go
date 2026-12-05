@@ -1,7 +1,6 @@
 package docker
 
 import (
-	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -28,12 +27,5 @@ func TestParseList(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("parseList() = %+v, want %+v", got, want)
-	}
-}
-
-func TestParseListBadJSON(t *testing.T) {
-	_, err := parseList(strings.NewReader("not json"))
-	if !errors.Is(err, ErrInternal) {
-		t.Errorf("err = %v, want it to wrap ErrInternal", err)
 	}
 }

@@ -17,6 +17,7 @@ import (
 
 	"github.com/awaleha/stygai-status/internal/docker"
 	"github.com/awaleha/stygai-status/internal/healthchecks"
+	"github.com/awaleha/stygai-status/internal/host"
 	"github.com/awaleha/stygai-status/internal/snapshot"
 	"github.com/awaleha/stygai-status/internal/system"
 	"github.com/awaleha/stygai-status/internal/ticker"
@@ -132,6 +133,7 @@ func main() {
 	}
 	hc := healthchecks.New(hcUrl, hcKey)
 	builder := snapshot.NewBuilder(version, snapshot.Deps{
+		Host:   host.Collect,
 		System: system.Collect,
 		ZFS:    zfs.Status,
 		Backup: hc.Check,

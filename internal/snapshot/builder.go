@@ -8,11 +8,13 @@ import (
 
 	"github.com/awaleha/stygai-status/internal/docker"
 	"github.com/awaleha/stygai-status/internal/healthchecks"
+	"github.com/awaleha/stygai-status/internal/host"
 	"github.com/awaleha/stygai-status/internal/system"
 	"github.com/awaleha/stygai-status/internal/zfs"
 )
 
 type Deps struct {
+	Host   func(context.Context) (host.Stats, error)
 	System func() (system.Stats, error)
 	ZFS    func(context.Context) (zfs.Pool, error)
 	Backup func(context.Context, string) (healthchecks.Check, error)
@@ -20,12 +22,12 @@ type Deps struct {
 }
 
 type Raw struct {
+	Host     *host.Stats
 	System   *system.Stats
 	ZFS      *zfs.Pool
 	Backup   *healthchecks.Check
 	Docker   []docker.Container
 	DockerOK bool
-	// Host *host.Stats   // A4
 	// Care *care.Stats   // A5
 }
 
@@ -47,6 +49,13 @@ func (b *Builder) collect(ctx context.Context) Raw {
 	// call each dep exactly once; on error log and leave the raw field empty
 
 	r := Raw{}
+	h, err := b.deps.Host(ctx)
+	if err != nil {
+		b.log.Error("host collect failed", "err", err)
+	} else {
+		r.Host = &h
+	}
+
 	s, err := b.deps.System()
 	if err != nil {
 		b.log.Error("system collect failed", "err", err)

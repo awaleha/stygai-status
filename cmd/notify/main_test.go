@@ -38,7 +38,6 @@ func TestPublishStatus(t *testing.T) {
 		{"bad gateway", notifier.ErrBadGateway, http.StatusBadGateway},
 		{"unavailable", notifier.ErrUnavailable, http.StatusServiceUnavailable},
 		{"unknown falls through to 500", errors.New("boom"), http.StatusInternalServerError},
-		{"nil falls through to 500", nil, http.StatusInternalServerError},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

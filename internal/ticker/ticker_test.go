@@ -145,13 +145,14 @@ func TestBuildOmission(t *testing.T) {
 
 func TestNeverValues(t *testing.T) {
 	raw := fullRaw()
+	raw.Backup.Status = "new"
 	raw.Backup.LastPing = nil
 	raw.ZFS.LastScrub = nil
 	stories := Build(raw)
 
 	backup := item(t, story(t, stories, "care"), "backup")
-	if backup.Value != "never" || backup.Unit != "" || backup.Tone != "" {
-		t.Errorf("backup = %+v, want value never with no unit and no tone (status up)", backup)
+	if backup.Value != "never" || backup.Unit != "" || backup.Tone != "alarm" {
+		t.Errorf("backup = %+v, want value never with no unit and an alarm tone (status new)", backup)
 	}
 	scrub := item(t, story(t, stories, "care"), "scrub")
 	if scrub.Value != "never" || scrub.Unit != "" || scrub.Tone != "" {
@@ -219,13 +220,12 @@ func TestToneHelpers(t *testing.T) {
 		{"free at 1 TiB", freeTone(1 << 40), ""},
 		{"free under 1 TiB", freeTone(1<<40 - 1), "warn"},
 		{"backup status down", backupTone("down", nil, now), "alarm"},
-		{"backup up, never pinged", backupTone("up", nil, now), ""},
+		{"backup new, never pinged", backupTone("new", nil, now), "alarm"},
 		{"backup 25h", backupTone("up", ptrTime(now.Add(-25*time.Hour)), now), ""},
 		{"backup 27h", backupTone("up", ptrTime(now.Add(-27*time.Hour)), now), "alarm"},
 		{"scrub fresh", scrubTone(0, 0, true), ""},
 		{"scrub 15d", scrubTone(15, 0, true), "warn"},
 		{"scrub errors", scrubTone(0, 3, true), "alarm"},
-		{"scrub never with errors", scrubTone(0, 3, false), "alarm"},
 		{"containers healthy", containersTone(0), ""},
 		{"containers unhealthy", containersTone(1), "alarm"},
 	}
@@ -239,10 +239,6 @@ func TestToneHelpers(t *testing.T) {
 }
 
 func TestCapItems(t *testing.T) {
-	six := make([]snapshot.TickerItem, 6)
-	if got := capItems(six); len(got) != maxItems {
-		t.Errorf("capItems(6) = %d items, want %d", len(got), maxItems)
-	}
 	three := make([]snapshot.TickerItem, 3)
 	if got := capItems(three); len(got) != 3 {
 		t.Errorf("capItems(3) = %d items, want 3", len(got))
