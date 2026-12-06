@@ -3,6 +3,7 @@ package system
 import (
 	"fmt"
 	"math"
+	"os"
 	"strconv"
 	"time"
 
@@ -14,16 +15,17 @@ import (
 )
 
 type Stats struct {
-	Hostname string             `json:"hostname"`
-	CPUPct   float64            `json:"cpu_pct"`
-	CPUs     map[string]float64 `json:"cpu_pct_percpu"`
-	MemUsed  uint64             `json:"mem_used"`
-	MemTotal uint64             `json:"mem_total"`
-	Uptime   uint64             `json:"uptime"`
-	Main     Disk               `json:"disk_main"`
-	Stag     Disk               `json:"disk_stag"`
-	StagFree uint64             `json:"disk_stag_free"`
-	LoadAvg  Loads              `json:"load_avg"`
+	Hostname    string             `json:"hostname"`
+	CPUPct      float64            `json:"cpu_pct"`
+	CPUs        map[string]float64 `json:"cpu_pct_percpu"`
+	MemUsed     uint64             `json:"mem_used"`
+	MemTotal    uint64             `json:"mem_total"`
+	Uptime      uint64             `json:"uptime"`
+	Main        Disk               `json:"disk_main"`
+	Stag        Disk               `json:"disk_stag"`
+	StagFree    uint64             `json:"disk_stag_free"`
+	LoadAvg     Loads              `json:"load_avg"`
+	InstalledAt *time.Time         `json:"installed_at,omitempty"`
 }
 
 type Disk struct {
@@ -85,6 +87,8 @@ func Collect() (Stats, error) {
 	if err != nil {
 		return Stats{}, err
 	}
+	machineIDPath := os.Getenv("HOST_MACHINE_ID")
+	installedAt := readInstalledAt(machineIDPath)
 
 	return Stats{
 			Hostname: hInfo.Hostname,
@@ -111,6 +115,7 @@ func Collect() (Stats, error) {
 				Load5:  loadAvg.Load5,
 				Load15: loadAvg.Load15,
 			},
+			InstalledAt: installedAt,
 		},
 		nil
 }
@@ -133,4 +138,17 @@ func buildCPU(cpuPer []float64) (map[string]float64, float64, error) {
 		cpuAvg += p
 	}
 	return perCpu, roundTo2d(cpuAvg / float64(len(cpuPer))), nil
+}
+
+func readInstalledAt(path string) *time.Time {
+	if path == "" {
+		path = "/host/machine-id"
+	}
+	var installedAt *time.Time
+	if info, err := os.Stat(path); err == nil {
+		if t := info.ModTime(); !t.IsZero() {
+			installedAt = &t
+		}
+	}
+	return installedAt
 }

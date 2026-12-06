@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/awaleha/stygai-status/internal/care"
 	"github.com/awaleha/stygai-status/internal/docker"
 	"github.com/awaleha/stygai-status/internal/healthchecks"
 	"github.com/awaleha/stygai-status/internal/host"
@@ -19,6 +20,7 @@ type Deps struct {
 	ZFS    func(context.Context) (zfs.Pool, error)
 	Backup func(context.Context, string) (healthchecks.Check, error)
 	Docker func(context.Context) ([]docker.Container, error)
+	Care   func(context.Context) (care.Stats, error)
 }
 
 type Raw struct {
@@ -28,7 +30,7 @@ type Raw struct {
 	Backup   *healthchecks.Check
 	Docker   []docker.Container
 	DockerOK bool
-	// Care *care.Stats   // A5
+	Care     *care.Stats
 }
 
 type TickerFunc func(Raw) []TickerStory
@@ -83,6 +85,13 @@ func (b *Builder) collect(ctx context.Context) Raw {
 	} else {
 		r.Docker = d
 		r.DockerOK = true
+	}
+
+	c, err := b.deps.Care(ctx)
+	if err != nil {
+		b.log.Error("care collect failed", "err", err)
+	} else {
+		r.Care = &c
 	}
 
 	return r

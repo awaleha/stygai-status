@@ -153,28 +153,43 @@ func careStory(raw snapshot.Raw) snapshot.TickerStory {
 		items = append(items, item)
 	}
 
-	if raw.DockerOK {
-		running, unhealthy := 0, 0
-		for _, c := range raw.Docker {
-			if c.State == "running" {
-				running++
-			}
-			if c.Health == "unhealthy" {
-				unhealthy++
-			}
+	if raw.Care != nil {
+		if raw.Care.GCertDays != nil {
+			days := *raw.Care.GCertDays
+			items = append(items, snapshot.TickerItem{
+				Key:   "g_cert",
+				Label: "g cert",
+				Value: fmt.Sprintf("%d", days),
+				Unit:  "d",
+				Tone:  certTone(days),
+			})
 		}
-		items = append(items, snapshot.TickerItem{
-			Key:   "containers",
-			Label: "containers",
-			Value: fmt.Sprintf("%d/%d", running, len(raw.Docker)),
-			Tone:  containersTone(unhealthy),
-		})
+		if raw.Care.OCertDays != nil {
+			days := *raw.Care.OCertDays
+			items = append(items, snapshot.TickerItem{
+				Key:   "o_cert",
+				Label: "o cert",
+				Value: fmt.Sprintf("%d", days),
+				Unit:  "d",
+				Tone:  certTone(days),
+			})
+		}
+		if raw.Care.ChecksUp != nil && raw.Care.ChecksTotal != nil {
+			up, total := *raw.Care.ChecksUp, *raw.Care.ChecksTotal
+			items = append(items, snapshot.TickerItem{
+				Key:   "checks",
+				Label: "checks",
+				Value: fmt.Sprintf("%d/%d", up, total),
+				Tone:  checksTone(up, total),
+			})
+		}
 	}
 	return snapshot.TickerStory{Key: "care", Label: "care", Items: capItems(items)}
 }
 
 func loreStory(raw snapshot.Raw) snapshot.TickerStory {
 	items := make([]snapshot.TickerItem, 0, maxItems)
+	now := time.Now()
 	if raw.System != nil {
 		items = append(items, snapshot.TickerItem{
 			Key:   "up",
@@ -182,6 +197,18 @@ func loreStory(raw snapshot.Raw) snapshot.TickerStory {
 			Value: fmt.Sprintf("%d", raw.System.Uptime/86400),
 			Unit:  "d",
 		})
+		if raw.System.InstalledAt != nil {
+			days := int(now.Sub(*raw.System.InstalledAt).Hours() / 24)
+			if days < 0 {
+				days = 0
+			}
+			items = append(items, snapshot.TickerItem{
+				Key:   "epoch",
+				Label: "epoch",
+				Value: fmt.Sprintf("%d", days),
+				Unit:  "d",
+			})
+		}
 	}
 	return snapshot.TickerStory{Key: "lore", Label: "lore", Items: capItems(items)}
 }
@@ -216,6 +243,24 @@ func scrubTone(days, errors int, hasScrub bool) string {
 	}
 	if hasScrub && days > 14 {
 		return "warn"
+	}
+	return ""
+}
+
+func certTone(days int) string {
+	if days < 7 {
+		return "alarm"
+	}
+	if days < 14 {
+		return "warn"
+	}
+	return ""
+}
+
+func checksTone(up, total int) string {
+	// up/total cannot distinguish down from new/started; any non-up alarms.
+	if up < total {
+		return "alarm"
 	}
 	return ""
 }

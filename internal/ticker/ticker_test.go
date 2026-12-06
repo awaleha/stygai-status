@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awaleha/stygai-status/internal/care"
 	"github.com/awaleha/stygai-status/internal/docker"
 	"github.com/awaleha/stygai-status/internal/healthchecks"
 	"github.com/awaleha/stygai-status/internal/snapshot"
@@ -17,13 +18,15 @@ import (
 func fullRaw() snapshot.Raw {
 	lastPing := time.Now().Add(-8 * time.Hour)
 	lastScrub := time.Now().Add(-7 * 24 * time.Hour)
+	installedAt := time.Now().Add(-290*24*time.Hour - time.Hour)
 	freeTiB := 10.4
 	free := uint64(freeTiB * float64(1<<40))
 	return snapshot.Raw{
 		System: &system.Stats{
-			Uptime:  22 * 24 * 3600,
-			CPUPct:  4,
-			LoadAvg: system.Loads{Load1: 0.7},
+			Uptime:      22 * 24 * 3600,
+			CPUPct:      4,
+			LoadAvg:     system.Loads{Load1: 0.7},
+			InstalledAt: &installedAt,
 		},
 		ZFS: &zfs.Pool{
 			Health:    "ONLINE",
@@ -37,6 +40,12 @@ func fullRaw() snapshot.Raw {
 			{Name: "healthchecks", State: "running", Health: ""},
 		},
 		DockerOK: true,
+		Care: &care.Stats{
+			GCertDays:   ptrInt(73),
+			OCertDays:   ptrInt(75),
+			ChecksUp:    ptrInt(9),
+			ChecksTotal: ptrInt(9),
+		},
 	}
 }
 
@@ -78,6 +87,7 @@ func item(t *testing.T, s snapshot.TickerStory, key string) snapshot.TickerItem 
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+func ptrInt(i int) *int              { return &i }
 
 func TestBuildStoriesFixedOrder(t *testing.T) {
 	stories := Build(fullRaw())
@@ -124,15 +134,20 @@ func TestBuildOmission(t *testing.T) {
 		}
 	})
 
-	t.Run("docker failed omits containers only", func(t *testing.T) {
+	t.Run("care nil omits certs and checks only", func(t *testing.T) {
 		raw := fullRaw()
-		raw.DockerOK = false
-		care := story(t, Build(raw), "care")
-		if _, ok := findItem(care, "containers"); ok {
-			t.Error("containers item present with DockerOK false")
+		raw.Care = nil
+		careStory := story(t, Build(raw), "care")
+		for _, key := range []string{"g_cert", "o_cert", "checks"} {
+			if _, ok := findItem(careStory, key); ok {
+				t.Errorf("%s item present with nil Care", key)
+			}
 		}
-		if _, ok := findItem(care, "backup"); !ok {
-			t.Error("backup item missing")
+		if _, ok := findItem(careStory, "backup"); !ok {
+			t.Error("backup item missing with nil Care")
+		}
+		if _, ok := findItem(careStory, "scrub"); !ok {
+			t.Error("scrub item missing with nil Care")
 		}
 	})
 
@@ -183,14 +198,28 @@ func TestItemFormatting(t *testing.T) {
 		t.Errorf("free = %+v, want 10.4 TB", free)
 	}
 
-	containers := item(t, story(t, stories, "care"), "containers")
-	if containers.Value != "2/2" {
-		t.Errorf("containers = %+v, want 2/2", containers)
+	careStory := story(t, stories, "care")
+	gCert := item(t, careStory, "g_cert")
+	if gCert.Value != "73" || gCert.Unit != "d" || gCert.Label != "g cert" || gCert.Tone != "" {
+		t.Errorf("g_cert = %+v, want 73 d labelled g cert with no tone", gCert)
+	}
+	oCert := item(t, careStory, "o_cert")
+	if oCert.Value != "75" || oCert.Unit != "d" || oCert.Label != "o cert" || oCert.Tone != "" {
+		t.Errorf("o_cert = %+v, want 75 d labelled o cert with no tone", oCert)
+	}
+	checks := item(t, careStory, "checks")
+	if checks.Value != "9/9" || checks.Unit != "" || checks.Tone != "" {
+		t.Errorf("checks = %+v, want 9/9 with no unit and no tone", checks)
 	}
 
-	up := item(t, story(t, stories, "lore"), "up")
+	lore := story(t, stories, "lore")
+	up := item(t, lore, "up")
 	if up.Value != "22" || up.Unit != "d" {
 		t.Errorf("up = %+v, want 22 d", up)
+	}
+	epoch := item(t, lore, "epoch")
+	if epoch.Value != "290" || epoch.Unit != "d" {
+		t.Errorf("epoch = %+v, want 290 d", epoch)
 	}
 }
 
@@ -228,6 +257,13 @@ func TestToneHelpers(t *testing.T) {
 		{"scrub errors", scrubTone(0, 3, true), "alarm"},
 		{"containers healthy", containersTone(0), ""},
 		{"containers unhealthy", containersTone(1), "alarm"},
+		{"cert 20d", certTone(20), ""},
+		{"cert 14d", certTone(14), ""},
+		{"cert 13d", certTone(13), "warn"},
+		{"cert 6d", certTone(6), "alarm"},
+		{"cert expired", certTone(-1), "alarm"},
+		{"checks all up", checksTone(9, 9), ""},
+		{"checks not all up", checksTone(8, 9), "alarm"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/awaleha/stygai-status/internal/care"
+	"github.com/awaleha/stygai-status/internal/cert"
 	"github.com/awaleha/stygai-status/internal/docker"
 	"github.com/awaleha/stygai-status/internal/healthchecks"
 	"github.com/awaleha/stygai-status/internal/host"
@@ -132,12 +134,33 @@ func main() {
 		os.Exit(1)
 	}
 	hc := healthchecks.New(hcUrl, hcKey)
+
+	careDeps := care.Deps{
+		GCert: func(ctx context.Context) (*int, error) {
+			return cert.Days(ctx, "traefik:443", "home.awalehassan.com")
+		},
+		OCert: func(ctx context.Context) (*int, error) {
+			return cert.Days(ctx, "awalehassan.com:443", "awalehassan.com")
+		},
+		Checks: func(ctx context.Context) (up, total int, err error) {
+			list, err := hc.Checks(ctx)
+			if err != nil {
+				return 0, 0, err
+			}
+			up, total = care.CountChecks(list)
+			return up, total, nil
+		},
+	}
+
 	builder := snapshot.NewBuilder(version, snapshot.Deps{
 		Host:   host.Collect,
 		System: system.Collect,
 		ZFS:    zfs.Status,
 		Backup: hc.Check,
 		Docker: docker.List,
+		Care: func(ctx context.Context) (care.Stats, error) {
+			return care.Collect(ctx, careDeps)
+		},
 	}, slog.Default())
 	builder.Ticker = ticker.Build
 	mux := newMux(builder)
