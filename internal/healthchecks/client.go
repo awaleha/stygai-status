@@ -36,7 +36,7 @@ func New(baseUrl, key string) *Client {
 	return &Client{baseUrl, key, c}
 }
 
-func (c *Client) Checks(ctx context.Context) ([]Check, error) {
+func (c *Client) List(ctx context.Context) ([]Check, error) {
 	if c.baseUrl == "" || c.key == "" {
 		return nil, ErrNotConfigured
 	}
@@ -70,8 +70,8 @@ func (c *Client) Checks(ctx context.Context) ([]Check, error) {
 	return wrapper.Checks, nil
 }
 
-func (c *Client) Check(ctx context.Context, name string) (Check, error) {
-	list, err := c.Checks(ctx)
+func (c *Client) ByName(ctx context.Context, name string) (Check, error) {
+	list, err := c.List(ctx)
 	if err != nil {
 		return Check{}, err
 	}

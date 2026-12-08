@@ -144,14 +144,14 @@ func main() {
 	careDeps := care.Deps{
 		GCert:  cert.DaysFor("traefik:443", "home.awalehassan.com"),
 		OCert:  cert.DaysFor("awalehassan.com:443", "awalehassan.com"),
-		Checks: hc.Checks,
+		Checks: hc.List,
 	}
 
 	builder := snapshot.NewBuilder(version, snapshot.Deps{
 		Host:    host.Collect,
 		System:  system.Collect,
 		ZFS:     zfs.Status,
-		Backup:  hc.Check,
+		Backup:  hc.ByName,
 		Docker:  docker.List,
 		Care:    careDeps.Collect,
 		Library: ic.Collect,
