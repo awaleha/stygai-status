@@ -42,13 +42,17 @@ func TestCountChecks(t *testing.T) {
 	}
 }
 
+func collect(deps Deps) (Stats, error) {
+	return deps.Collect(context.Background())
+}
+
 func TestCollect(t *testing.T) {
 	errG := errors.New("g cert failed")
 	errO := errors.New("o cert failed")
 	errC := errors.New("checks failed")
 
 	t.Run("all facts", func(t *testing.T) {
-		got, err := Collect(context.Background(), Deps{
+		got, err := collect(Deps{
 			GCert:  certValue(73),
 			OCert:  certValue(75),
 			Checks: checksValue(9, 9),
@@ -63,7 +67,7 @@ func TestCollect(t *testing.T) {
 	})
 
 	t.Run("one cert fails", func(t *testing.T) {
-		got, err := Collect(context.Background(), Deps{
+		got, err := collect(Deps{
 			GCert:  certError(errG),
 			OCert:  certValue(75),
 			Checks: checksValue(8, 9),
@@ -78,7 +82,7 @@ func TestCollect(t *testing.T) {
 	})
 
 	t.Run("checks fail", func(t *testing.T) {
-		got, err := Collect(context.Background(), Deps{
+		got, err := collect(Deps{
 			GCert:  certValue(73),
 			OCert:  certValue(75),
 			Checks: checksError(errC),
@@ -93,7 +97,7 @@ func TestCollect(t *testing.T) {
 	})
 
 	t.Run("only checks survives", func(t *testing.T) {
-		got, err := Collect(context.Background(), Deps{
+		got, err := collect(Deps{
 			GCert:  certError(errG),
 			OCert:  certError(errO),
 			Checks: checksValue(9, 9),
@@ -108,7 +112,7 @@ func TestCollect(t *testing.T) {
 	})
 
 	t.Run("all facts fail", func(t *testing.T) {
-		got, err := Collect(context.Background(), Deps{
+		got, err := collect(Deps{
 			GCert:  certError(errG),
 			OCert:  certError(errO),
 			Checks: checksError(errC),
@@ -138,15 +142,22 @@ func certError(err error) func(context.Context) (*int, error) {
 	}
 }
 
-func checksValue(up, total int) func(context.Context) (int, int, error) {
-	return func(context.Context) (int, int, error) {
-		return up, total, nil
+func checksValue(up, total int) func(context.Context) ([]healthchecks.Check, error) {
+	return func(context.Context) ([]healthchecks.Check, error) {
+		checks := make([]healthchecks.Check, 0, total)
+		for i := 0; i < up; i++ {
+			checks = append(checks, healthchecks.Check{Status: "up"})
+		}
+		for i := up; i < total; i++ {
+			checks = append(checks, healthchecks.Check{Status: "down"})
+		}
+		return checks, nil
 	}
 }
 
-func checksError(err error) func(context.Context) (int, int, error) {
-	return func(context.Context) (int, int, error) {
-		return 0, 0, err
+func checksError(err error) func(context.Context) ([]healthchecks.Check, error) {
+	return func(context.Context) ([]healthchecks.Check, error) {
+		return nil, err
 	}
 }
 
