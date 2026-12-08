@@ -9,6 +9,8 @@ import (
 	"github.com/awaleha/stygai-status/internal/care"
 	"github.com/awaleha/stygai-status/internal/docker"
 	"github.com/awaleha/stygai-status/internal/healthchecks"
+	"github.com/awaleha/stygai-status/internal/host"
+	"github.com/awaleha/stygai-status/internal/immich"
 	"github.com/awaleha/stygai-status/internal/snapshot"
 	"github.com/awaleha/stygai-status/internal/system"
 	"github.com/awaleha/stygai-status/internal/zfs"
@@ -22,6 +24,7 @@ func fullRaw() snapshot.Raw {
 	freeTiB := 10.4
 	free := uint64(freeTiB * float64(1<<40))
 	return snapshot.Raw{
+		Host: &host.Stats{ARCHitPct: ptrFloat(98)},
 		System: &system.Stats{
 			Uptime:      22 * 24 * 3600,
 			CPUPct:      4,
@@ -46,6 +49,7 @@ func fullRaw() snapshot.Raw {
 			ChecksUp:    ptrInt(9),
 			ChecksTotal: ptrInt(9),
 		},
+		Library: &immich.Stats{Photos: ptrInt(12431)},
 	}
 }
 
@@ -88,6 +92,7 @@ func item(t *testing.T, s snapshot.TickerStory, key string) snapshot.TickerItem 
 
 func ptrTime(t time.Time) *time.Time { return &t }
 func ptrInt(i int) *int              { return &i }
+func ptrFloat(f float64) *float64    { return &f }
 
 func TestBuildStoriesFixedOrder(t *testing.T) {
 	stories := Build(fullRaw())
@@ -109,12 +114,24 @@ func TestBuildStoriesFixedOrder(t *testing.T) {
 }
 
 func TestBuildOmission(t *testing.T) {
-	t.Run("zfs nil drops hoard and only the scrub item from care", func(t *testing.T) {
+	t.Run("zfs nil drops pool/free and only the scrub item from care", func(t *testing.T) {
 		raw := fullRaw()
 		raw.ZFS = nil
 		stories := Build(raw)
-		if got, want := storyKeys(stories), []string{"machine", "care", "lore"}; !slices.Equal(got, want) {
+		if got, want := storyKeys(stories), []string{"machine", "hoard", "care", "lore"}; !slices.Equal(got, want) {
 			t.Fatalf("stories = %v, want %v", got, want)
+		}
+		hoard := story(t, stories, "hoard")
+		for _, key := range []string{"pool", "free"} {
+			if _, ok := findItem(hoard, key); ok {
+				t.Errorf("%s item present with nil ZFS", key)
+			}
+		}
+		if _, ok := findItem(hoard, "photos"); !ok {
+			t.Error("photos item missing with nil ZFS")
+		}
+		if _, ok := findItem(hoard, "containers"); !ok {
+			t.Error("containers item missing with nil ZFS")
 		}
 		care := story(t, stories, "care")
 		if _, ok := findItem(care, "scrub"); ok {
@@ -148,6 +165,42 @@ func TestBuildOmission(t *testing.T) {
 		}
 		if _, ok := findItem(careStory, "scrub"); !ok {
 			t.Error("scrub item missing with nil Care")
+		}
+	})
+
+	t.Run("library nil omits photos only", func(t *testing.T) {
+		raw := fullRaw()
+		raw.Library = nil
+		hoard := story(t, Build(raw), "hoard")
+		if _, ok := findItem(hoard, "photos"); ok {
+			t.Error("photos item present with nil Library")
+		}
+		if _, ok := findItem(hoard, "containers"); !ok {
+			t.Error("containers item missing with nil Library")
+		}
+	})
+
+	t.Run("library without photos omits photos only", func(t *testing.T) {
+		raw := fullRaw()
+		raw.Library = &immich.Stats{}
+		hoard := story(t, Build(raw), "hoard")
+		if _, ok := findItem(hoard, "photos"); ok {
+			t.Error("photos item present with nil Photos")
+		}
+		if _, ok := findItem(hoard, "containers"); !ok {
+			t.Error("containers item missing with nil Photos")
+		}
+	})
+
+	t.Run("docker failed omits containers only", func(t *testing.T) {
+		raw := fullRaw()
+		raw.DockerOK = false
+		hoard := story(t, Build(raw), "hoard")
+		if _, ok := findItem(hoard, "containers"); ok {
+			t.Error("containers item present with DockerOK false")
+		}
+		if _, ok := findItem(hoard, "photos"); !ok {
+			t.Error("photos item missing with DockerOK false")
 		}
 	})
 
@@ -197,6 +250,14 @@ func TestItemFormatting(t *testing.T) {
 	if free.Value != "10.4" || free.Unit != "TB" {
 		t.Errorf("free = %+v, want 10.4 TB", free)
 	}
+	photos := item(t, hoard, "photos")
+	if photos.Value != "12,431" || photos.Unit != "" || photos.Tone != "" || photos.Label != "photos" {
+		t.Errorf("photos = %+v, want 12,431 labelled photos with no unit or tone", photos)
+	}
+	containers := item(t, hoard, "containers")
+	if containers.Value != "2/2" || containers.Unit != "" || containers.Tone != "" {
+		t.Errorf("containers = %+v, want 2/2 with no unit or tone", containers)
+	}
 
 	careStory := story(t, stories, "care")
 	gCert := item(t, careStory, "g_cert")
@@ -211,6 +272,9 @@ func TestItemFormatting(t *testing.T) {
 	if checks.Value != "9/9" || checks.Unit != "" || checks.Tone != "" {
 		t.Errorf("checks = %+v, want 9/9 with no unit and no tone", checks)
 	}
+	if _, ok := findItem(careStory, "containers"); ok {
+		t.Error("containers item still in care")
+	}
 
 	lore := story(t, stories, "lore")
 	up := item(t, lore, "up")
@@ -220,6 +284,36 @@ func TestItemFormatting(t *testing.T) {
 	epoch := item(t, lore, "epoch")
 	if epoch.Value != "290" || epoch.Unit != "d" {
 		t.Errorf("epoch = %+v, want 290 d", epoch)
+	}
+}
+
+func TestHoardItemOrder(t *testing.T) {
+	hoard := story(t, Build(fullRaw()), "hoard")
+	want := []string{"pool", "free", "arc", "photos", "containers"}
+	got := make([]string, len(hoard.Items))
+	for i, it := range hoard.Items {
+		got[i] = it.Key
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("hoard items = %v, want %v", got, want)
+	}
+}
+
+func TestFormatCount(t *testing.T) {
+	tests := []struct {
+		n    int
+		want string
+	}{
+		{0, "0"},
+		{999, "999"},
+		{1000, "1,000"},
+		{12431, "12,431"},
+		{1000000, "1,000,000"},
+	}
+	for _, tt := range tests {
+		if got := formatCount(tt.n); got != tt.want {
+			t.Errorf("formatCount(%d) = %q, want %q", tt.n, got, tt.want)
+		}
 	}
 }
 

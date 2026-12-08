@@ -2,6 +2,7 @@ package ticker
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/awaleha/stygai-status/internal/snapshot"
@@ -113,7 +114,49 @@ func hoardStory(raw snapshot.Raw) snapshot.TickerStory {
 			Unit:  "%",
 		})
 	}
+	if raw.Library != nil && raw.Library.Photos != nil {
+		items = append(items, snapshot.TickerItem{
+			Key:   "photos",
+			Label: "photos",
+			Value: formatCount(*raw.Library.Photos),
+		})
+	}
+	if raw.DockerOK {
+		running, unhealthy := 0, 0
+		for _, c := range raw.Docker {
+			if c.State == "running" {
+				running++
+			}
+			if c.Health == "unhealthy" {
+				unhealthy++
+			}
+		}
+		items = append(items, snapshot.TickerItem{
+			Key:   "containers",
+			Label: "containers",
+			Value: fmt.Sprintf("%d/%d", running, len(raw.Docker)),
+			Tone:  containersTone(unhealthy),
+		})
+	}
 	return snapshot.TickerStory{Key: "hoard", Label: "hoard", Items: capItems(items)}
+}
+
+func formatCount(n int) string {
+	s := fmt.Sprintf("%d", n)
+	if n < 1000 {
+		return s
+	}
+	var b strings.Builder
+	start := len(s) % 3
+	if start == 0 {
+		start = 3
+	}
+	b.WriteString(s[:start])
+	for i := start; i < len(s); i += 3 {
+		b.WriteByte(',')
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
 }
 
 func careStory(raw snapshot.Raw) snapshot.TickerStory {
