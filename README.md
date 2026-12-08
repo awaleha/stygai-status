@@ -29,7 +29,8 @@ oldtown  == my home pc
                  ├── zpool list / zpool status ──► pool stag (last/next scrub)
                  ├── gopsutil ───────────────────► cpu, ram, disks, load
                  ├── docker socket API ──────────► containers
-                 └── healthchecks API (read key) ─► last oldtown restic backup
+                 ├── healthchecks API (read key) ─► last oldtown restic backup, checks
+                 └── immich API (asset.statistics) ► photo count
 ```
 
 ## Endpoints
@@ -37,14 +38,11 @@ oldtown  == my home pc
 | Endpoint | What |
 |---|---|
 | `GET /healthz` | liveness |
-| `GET /api/v1/zfs` | pool `stag`: health, size, last/next scrub |
-| `GET /api/v1/system` | cpu, memory, disks, load, uptime |
-| `GET /api/v1/docker` | containers with health state |
-| `GET /api/v1/backups` | last run of the `oldtown-restic` Healthchecks check |
+| `GET /api/status` | schema v2 snapshot: footer and ticker |
 
 ## Quickstart
 
-Server needs `HC_URL` and `HC_KEY` (Healthchecks API). `notify` needs `NTFY_URL`, plus `NTFY_TOKEN` if the topic requires auth. See `.env.example`.
+`HC_URL`/`HC_KEY` (Healthchecks read key) and `IMMICH_URL`/`IMMICH_KEY` (Immich API key) are optional. Without them the backup and checks items, or the photos item, are omitted. The Immich key needs only `asset.statistics`; inside the compose network the URL is `http://immich_server:2283`. `notify` needs `NTFY_URL`, plus `NTFY_TOKEN` if the topic requires auth. See `.env.example`.
 
 ```sh
 go run ./cmd/stygai-status            # API on :8082
@@ -61,24 +59,35 @@ services:
     environment:
       - HOST_PROC=/host/proc
       - HOST_SYS=/host/sys
+      - HOST_MACHINE_ID=/host/machine-id
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
       - /mnt/stag:/mnt/stag:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket:ro
+      - /etc/machine-id:/host/machine-id:ro
     devices:
       - /dev/zfs:/dev/zfs
     group_add:
       - "994"                          # docker socket group on the host
+    networks:
+      - homepage_default
+      - traefik_proxy
     healthcheck:
       test: ["CMD", "/usr/local/bin/stygai-status", "healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 3
+
+networks:
+  homepage_default:
+    external: true
+  traefik_proxy:
+    external: true
 ```
 
-It joins the homepage network; the API publishes no host ports. `make build` and `make test` cover the rest.
+It joins the homepage and `traefik_proxy` networks; the API publishes no host ports. `make build` and `make test` cover the rest.
 
 ## Screenshots
 
@@ -88,4 +97,4 @@ It joins the homepage network; the API publishes no host ports. `make build` and
 
 - Tailnet-only. The API publishes no host ports — it lives on the internal docker network; Homepage fetches it server-side.
 - No auth on the API itself. Access control is the tailnet plus the internal network.
-- Docker socket mounted read-only; Healthchecks uses a read-only API key.
+- Docker socket mounted read-only; Healthchecks and Immich use read-only API keys, and the Immich key carries only `asset.statistics`.
