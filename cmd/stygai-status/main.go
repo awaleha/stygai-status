@@ -20,6 +20,7 @@ import (
 	"github.com/awaleha/stygai-status/internal/docker"
 	"github.com/awaleha/stygai-status/internal/healthchecks"
 	"github.com/awaleha/stygai-status/internal/host"
+	"github.com/awaleha/stygai-status/internal/immich"
 	"github.com/awaleha/stygai-status/internal/snapshot"
 	"github.com/awaleha/stygai-status/internal/system"
 	"github.com/awaleha/stygai-status/internal/ticker"
@@ -127,40 +128,33 @@ func main() {
 		slog.Error("error loading .env file", "err", err)
 		os.Exit(1)
 	}
-	hcUrl := os.Getenv("HC_URL")
-	hcKey := os.Getenv("HC_KEY")
-	if hcUrl == "" || hcKey == "" {
-		slog.Error("value(s) not set -", "hcUrl", hcUrl, "hcKey", hcKey)
-		os.Exit(1)
+
+	hcURL, hcKey := os.Getenv("HC_URL"), os.Getenv("HC_KEY")
+	if hcURL == "" || hcKey == "" {
+		slog.Warn("healthchecks not configured; backup and checks omitted")
 	}
-	hc := healthchecks.New(hcUrl, hcKey)
+	hc := healthchecks.New(hcURL, hcKey)
+
+	immichURL, immichKey := os.Getenv("IMMICH_URL"), os.Getenv("IMMICH_KEY")
+	if immichURL == "" || immichKey == "" {
+		slog.Warn("immich not configured; photos omitted")
+	}
+	ic := immich.New(immichURL, immichKey)
 
 	careDeps := care.Deps{
-		GCert: func(ctx context.Context) (*int, error) {
-			return cert.Days(ctx, "traefik:443", "home.awalehassan.com")
-		},
-		OCert: func(ctx context.Context) (*int, error) {
-			return cert.Days(ctx, "awalehassan.com:443", "awalehassan.com")
-		},
-		Checks: func(ctx context.Context) (up, total int, err error) {
-			list, err := hc.Checks(ctx)
-			if err != nil {
-				return 0, 0, err
-			}
-			up, total = care.CountChecks(list)
-			return up, total, nil
-		},
+		GCert:  cert.DaysFor("traefik:443", "home.awalehassan.com"),
+		OCert:  cert.DaysFor("awalehassan.com:443", "awalehassan.com"),
+		Checks: hc.Checks,
 	}
 
 	builder := snapshot.NewBuilder(version, snapshot.Deps{
-		Host:   host.Collect,
-		System: system.Collect,
-		ZFS:    zfs.Status,
-		Backup: hc.Check,
-		Docker: docker.List,
-		Care: func(ctx context.Context) (care.Stats, error) {
-			return care.Collect(ctx, careDeps)
-		},
+		Host:    host.Collect,
+		System:  system.Collect,
+		ZFS:     zfs.Status,
+		Backup:  hc.Check,
+		Docker:  docker.List,
+		Care:    careDeps.Collect,
+		Library: ic.Collect,
 	}, slog.Default())
 	builder.Ticker = ticker.Build
 	mux := newMux(builder)

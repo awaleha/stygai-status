@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -10,17 +11,19 @@ import (
 	"github.com/awaleha/stygai-status/internal/docker"
 	"github.com/awaleha/stygai-status/internal/healthchecks"
 	"github.com/awaleha/stygai-status/internal/host"
+	"github.com/awaleha/stygai-status/internal/immich"
 	"github.com/awaleha/stygai-status/internal/system"
 	"github.com/awaleha/stygai-status/internal/zfs"
 )
 
 type Deps struct {
-	Host   func(context.Context) (host.Stats, error)
-	System func() (system.Stats, error)
-	ZFS    func(context.Context) (zfs.Pool, error)
-	Backup func(context.Context, string) (healthchecks.Check, error)
-	Docker func(context.Context) ([]docker.Container, error)
-	Care   func(context.Context) (care.Stats, error)
+	Host    func(context.Context) (host.Stats, error)
+	System  func() (system.Stats, error)
+	ZFS     func(context.Context) (zfs.Pool, error)
+	Backup  func(context.Context, string) (healthchecks.Check, error)
+	Docker  func(context.Context) ([]docker.Container, error)
+	Care    func(context.Context) (care.Stats, error)
+	Library func(context.Context) (immich.Stats, error)
 }
 
 type Raw struct {
@@ -31,6 +34,7 @@ type Raw struct {
 	Docker   []docker.Container
 	DockerOK bool
 	Care     *care.Stats
+	Library  *immich.Stats
 }
 
 type TickerFunc func(Raw) []TickerStory
@@ -73,7 +77,9 @@ func (b *Builder) collect(ctx context.Context) Raw {
 	}
 
 	p, err := b.deps.Backup(ctx, "oldtown-restic")
-	if err != nil {
+	if errors.Is(err, healthchecks.ErrNotConfigured) {
+		// leave r.Backup nil, no log
+	} else if err != nil {
 		b.log.Error("backups collect failed", "err", err)
 	} else {
 		r.Backup = &p
@@ -92,6 +98,13 @@ func (b *Builder) collect(ctx context.Context) Raw {
 		b.log.Error("care collect failed", "err", err)
 	} else {
 		r.Care = &c
+	}
+
+	i, err := b.deps.Library(ctx)
+	if err != nil {
+		b.log.Error("immich library collect failed", "err", err)
+	} else {
+		r.Library = &i
 	}
 
 	return r
