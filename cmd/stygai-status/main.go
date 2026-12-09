@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/awaleha/stygai-status/internal/backup"
 	"github.com/awaleha/stygai-status/internal/care"
 	"github.com/awaleha/stygai-status/internal/cert"
 	"github.com/awaleha/stygai-status/internal/docker"
@@ -135,6 +136,25 @@ func main() {
 	}
 	hc := healthchecks.New(hcURL, hcKey)
 
+	hcRWKey := os.Getenv("HC_RW_KEY")
+	var history func(context.Context) (backup.History, error)
+	if hcRWKey != "" {
+		hcRW := healthchecks.New(hcURL, hcRWKey)
+		hd := backup.HistoryDeps{
+			List:  hcRW.List,
+			Pings: hcRW.Pings,
+			Now:   time.Now,
+		}
+		history = hd.Collect
+	} else {
+		slog.Warn("healthchecks read-write key not configured; backups and streak omitted")
+		history = func(context.Context) (backup.History, error) {
+			return backup.History{}, healthchecks.ErrNotConfigured
+		}
+	}
+
+	backups := backup.Deps{List: hc.List}
+
 	immichURL, immichKey := os.Getenv("IMMICH_URL"), os.Getenv("IMMICH_KEY")
 	if immichURL == "" || immichKey == "" {
 		slog.Warn("immich not configured; photos omitted")
@@ -151,7 +171,8 @@ func main() {
 		Host:    host.Collect,
 		System:  system.Collect,
 		ZFS:     zfs.Status,
-		Backup:  hc.ByName,
+		Backups: backups.Collect,
+		History: history,
 		Docker:  docker.List,
 		Care:    careDeps.Collect,
 		Library: ic.Collect,

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/awaleha/stygai-status/actions/workflows/ci.yml/badge.svg)](https://github.com/awaleha/stygai-status/actions/workflows/ci.yml)
 
-Status API for my Homepage dashboard. One Go service that answers the questions I care about on my homelab box: containers up? hardware ok? when did the last ZFS scrub run? when did oldtown's backups land? Failures reach my phone through Healthchecks → ntfy.
+Status API for my Homepage dashboard. One Go service that answers the questions I care about on my homelab box: containers up? hardware ok? when did the last ZFS scrub run? when did the backups last succeed? Failures reach my phone through Healthchecks → ntfy.
 
 Written as a Go learning project — stdlib-first, gopsutil the one heavyweight dependency.
 
@@ -29,7 +29,7 @@ oldtown  == my home pc
                  ├── zpool list / zpool status ──► pool stag (last/next scrub)
                  ├── gopsutil ───────────────────► cpu, ram, disks, load
                  ├── docker socket API ──────────► containers
-                 ├── healthchecks API (read key) ─► last oldtown restic backup, checks
+                 ├── healthchecks API ─► backup set, ping counts, checks
                  └── immich API (asset.statistics) ► photo count
 ```
 
@@ -42,7 +42,7 @@ oldtown  == my home pc
 
 ## Quickstart
 
-`HC_URL`/`HC_KEY` (Healthchecks read key) and `IMMICH_URL`/`IMMICH_KEY` (Immich API key) are optional. Without them the backup and checks items, or the photos item, are omitted. The Immich key needs only `asset.statistics`; inside the compose network the URL is `http://immich_server:2283`. `notify` needs `NTFY_URL`, plus `NTFY_TOKEN` if the topic requires auth. See `.env.example`.
+`HC_URL`/`HC_KEY` (Healthchecks read key), `HC_RW_KEY` (read-write key for ping history), and `IMMICH_URL`/`IMMICH_KEY` (Immich API key) are optional. Without the read key the backup set and checks items are omitted; `HC_RW_KEY` enables the lore `backups` count and `streak` from ping history, while archive and the footer still work without it. The Immich key needs only `asset.statistics`; inside the compose network the URL is `http://immich_server:2283`. `notify` needs `NTFY_URL`, plus `NTFY_TOKEN` if the topic requires auth. See `.env.example`.
 
 ```sh
 go run ./cmd/stygai-status            # API on :8082

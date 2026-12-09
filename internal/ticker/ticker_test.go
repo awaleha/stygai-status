@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awaleha/stygai-status/internal/backup"
 	"github.com/awaleha/stygai-status/internal/care"
 	"github.com/awaleha/stygai-status/internal/docker"
 	"github.com/awaleha/stygai-status/internal/healthchecks"
@@ -37,7 +38,11 @@ func fullRaw() snapshot.Raw {
 			FreeBytes: free,
 			LastScrub: &lastScrub,
 		},
-		Backup: &healthchecks.Check{Status: "up", LastPing: &lastPing},
+		Backups: &backup.Stats{
+			Checks:      []healthchecks.Check{{Status: "up", LastPing: &lastPing}},
+			LastSuccess: &lastPing,
+		},
+		History: &backup.History{Runs: 64, Streak: 3},
 		Docker: []docker.Container{
 			{Name: "homepage", State: "running", Health: "healthy"},
 			{Name: "healthchecks", State: "running", Health: ""},
@@ -142,12 +147,23 @@ func TestBuildOmission(t *testing.T) {
 		}
 	})
 
-	t.Run("system nil drops machine and lore only", func(t *testing.T) {
+	t.Run("system nil drops machine and up/epoch only", func(t *testing.T) {
 		raw := fullRaw()
 		raw.System = nil
 		stories := Build(raw)
-		if got, want := storyKeys(stories), []string{"hoard", "care"}; !slices.Equal(got, want) {
+		if got, want := storyKeys(stories), []string{"hoard", "care", "lore"}; !slices.Equal(got, want) {
 			t.Fatalf("stories = %v, want %v", got, want)
+		}
+		lore := story(t, stories, "lore")
+		for _, key := range []string{"up", "epoch"} {
+			if _, ok := findItem(lore, key); ok {
+				t.Errorf("%s item present with nil System", key)
+			}
+		}
+		for _, key := range []string{"backups", "streak"} {
+			if _, ok := findItem(lore, key); !ok {
+				t.Errorf("%s item missing with nil System", key)
+			}
 		}
 	})
 
@@ -213,8 +229,8 @@ func TestBuildOmission(t *testing.T) {
 
 func TestNeverValues(t *testing.T) {
 	raw := fullRaw()
-	raw.Backup.Status = "new"
-	raw.Backup.LastPing = nil
+	raw.Backups.Checks[0].Status = "new"
+	raw.Backups.LastSuccess = nil
 	raw.ZFS.LastScrub = nil
 	stories := Build(raw)
 
@@ -285,6 +301,14 @@ func TestItemFormatting(t *testing.T) {
 	if epoch.Value != "290" || epoch.Unit != "d" {
 		t.Errorf("epoch = %+v, want 290 d", epoch)
 	}
+	backups := item(t, lore, "backups")
+	if backups.Value != "64" || backups.Unit != "" {
+		t.Errorf("backups = %+v, want 64 with no unit", backups)
+	}
+	streak := item(t, lore, "streak")
+	if streak.Value != "3" || streak.Unit != "d" {
+		t.Errorf("streak = %+v, want 3 d", streak)
+	}
 }
 
 func TestHoardItemOrder(t *testing.T) {
@@ -332,7 +356,6 @@ func TestNoPoolName(t *testing.T) {
 }
 
 func TestToneHelpers(t *testing.T) {
-	now := time.Now()
 	tests := []struct {
 		name string
 		got  string
@@ -342,10 +365,11 @@ func TestToneHelpers(t *testing.T) {
 		{"pool degraded", poolTone("DEGRADED"), "alarm"},
 		{"free at 1 TiB", freeTone(1 << 40), ""},
 		{"free under 1 TiB", freeTone(1<<40 - 1), "warn"},
-		{"backup status down", backupTone("down", nil, now), "alarm"},
-		{"backup new, never pinged", backupTone("new", nil, now), "alarm"},
-		{"backup 25h", backupTone("up", ptrTime(now.Add(-25*time.Hour)), now), ""},
-		{"backup 27h", backupTone("up", ptrTime(now.Add(-27*time.Hour)), now), "alarm"},
+		{"backup down", backupTone([]healthchecks.Check{{Status: "down"}}), "alarm"},
+		{"backup new", backupTone([]healthchecks.Check{{Status: "new"}}), "alarm"},
+		{"backup up", backupTone([]healthchecks.Check{{Status: "up"}}), ""},
+		{"backup grace", backupTone([]healthchecks.Check{{Status: "grace"}}), ""},
+		{"backup mixed", backupTone([]healthchecks.Check{{Status: "up"}, {Status: "down"}}), "alarm"},
 		{"scrub fresh", scrubTone(0, 0, true), ""},
 		{"scrub 15d", scrubTone(15, 0, true), "warn"},
 		{"scrub errors", scrubTone(0, 3, true), "alarm"},
@@ -372,5 +396,17 @@ func TestCapItems(t *testing.T) {
 	three := make([]snapshot.TickerItem, 3)
 	if got := capItems(three); len(got) != 3 {
 		t.Errorf("capItems(3) = %d items, want 3", len(got))
+	}
+}
+
+func TestLoreItemOrder(t *testing.T) {
+	lore := story(t, Build(fullRaw()), "lore")
+	want := []string{"up", "epoch", "backups", "streak"}
+	got := make([]string, len(lore.Items))
+	for i, it := range lore.Items {
+		got[i] = it.Key
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("lore items = %v, want %v", got, want)
 	}
 }

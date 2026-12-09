@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/awaleha/stygai-status/internal/backup"
 	"github.com/awaleha/stygai-status/internal/care"
 	"github.com/awaleha/stygai-status/internal/docker"
 	"github.com/awaleha/stygai-status/internal/healthchecks"
@@ -20,7 +21,8 @@ type Deps struct {
 	Host    func(context.Context) (host.Stats, error)
 	System  func() (system.Stats, error)
 	ZFS     func(context.Context) (zfs.Pool, error)
-	Backup  func(context.Context, string) (healthchecks.Check, error)
+	Backups func(context.Context) (backup.Stats, error)
+	History func(context.Context) (backup.History, error)
 	Docker  func(context.Context) ([]docker.Container, error)
 	Care    func(context.Context) (care.Stats, error)
 	Library func(context.Context) (immich.Stats, error)
@@ -30,7 +32,8 @@ type Raw struct {
 	Host     *host.Stats
 	System   *system.Stats
 	ZFS      *zfs.Pool
-	Backup   *healthchecks.Check
+	Backups  *backup.Stats
+	History  *backup.History
 	Docker   []docker.Container
 	DockerOK bool
 	Care     *care.Stats
@@ -76,13 +79,20 @@ func (b *Builder) collect(ctx context.Context) Raw {
 		r.ZFS = &z
 	}
 
-	p, err := b.deps.Backup(ctx, "oldtown-restic")
+	bp, err := b.deps.Backups(ctx)
 	if errors.Is(err, healthchecks.ErrNotConfigured) {
-		// leave r.Backup nil, no log
 	} else if err != nil {
 		b.log.Error("backups collect failed", "err", err)
 	} else {
-		r.Backup = &p
+		r.Backups = &bp
+	}
+
+	hs, err := b.deps.History(ctx)
+	if errors.Is(err, healthchecks.ErrNotConfigured) {
+	} else if err != nil {
+		b.log.Error("history collect failed", "err", err)
+	} else {
+		r.History = &hs
 	}
 
 	d, err := b.deps.Docker(ctx)
@@ -122,8 +132,8 @@ func projectFooter(raw Raw) *Footer {
 		z := raw.ZFS.Health
 		f.PoolHealth = &z
 	}
-	if raw.Backup != nil && raw.Backup.LastPing != nil {
-		t := raw.Backup.LastPing.UTC()
+	if raw.Backups != nil && raw.Backups.LastSuccess != nil {
+		t := raw.Backups.LastSuccess.UTC()
 		f.BackupLastSuccess = &t
 	}
 	if f.Empty() {

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/awaleha/stygai-status/internal/healthchecks"
 	"github.com/awaleha/stygai-status/internal/snapshot"
 )
 
@@ -163,19 +164,19 @@ func careStory(raw snapshot.Raw) snapshot.TickerStory {
 	items := make([]snapshot.TickerItem, 0, maxItems)
 	now := time.Now()
 
-	if raw.Backup != nil {
-		item := snapshot.TickerItem{Key: "backup", Label: "backup"}
-		if raw.Backup.LastPing == nil {
+	if raw.Backups != nil {
+		item := snapshot.TickerItem{Key: "backup", Label: "archive"}
+		if raw.Backups.LastSuccess == nil {
 			item.Value = "never"
 		} else {
-			hours := int(now.Sub(*raw.Backup.LastPing).Hours())
+			hours := int(now.Sub(*raw.Backups.LastSuccess).Hours())
 			if hours < 0 {
 				hours = 0
 			}
 			item.Value = fmt.Sprintf("%d", hours)
 			item.Unit = "h"
 		}
-		item.Tone = backupTone(raw.Backup.Status, raw.Backup.LastPing, now)
+		item.Tone = backupTone(raw.Backups.Checks)
 		items = append(items, item)
 	}
 
@@ -253,6 +254,21 @@ func loreStory(raw snapshot.Raw) snapshot.TickerStory {
 			})
 		}
 	}
+	if raw.History != nil {
+		items = append(items,
+			snapshot.TickerItem{
+				Key:   "backups",
+				Label: "backups",
+				Value: formatCount(raw.History.Runs),
+			},
+			snapshot.TickerItem{
+				Key:   "streak",
+				Label: "streak",
+				Value: fmt.Sprintf("%d", raw.History.Streak),
+				Unit:  "d",
+			},
+		)
+	}
 	return snapshot.TickerStory{Key: "lore", Label: "lore", Items: capItems(items)}
 }
 
@@ -270,12 +286,11 @@ func freeTone(free uint64) string {
 	return ""
 }
 
-func backupTone(status string, lastPing *time.Time, now time.Time) string {
-	if status != "up" {
-		return "alarm"
-	}
-	if lastPing != nil && now.Sub(*lastPing) > 26*time.Hour {
-		return "alarm"
+func backupTone(checks []healthchecks.Check) string {
+	for _, c := range checks {
+		if c.Status != "up" && c.Status != "grace" {
+			return "alarm"
+		}
 	}
 	return ""
 }
