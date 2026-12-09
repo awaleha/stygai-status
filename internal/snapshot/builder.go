@@ -13,6 +13,7 @@ import (
 	"github.com/awaleha/stygai-status/internal/healthchecks"
 	"github.com/awaleha/stygai-status/internal/host"
 	"github.com/awaleha/stygai-status/internal/immich"
+	"github.com/awaleha/stygai-status/internal/pages"
 	"github.com/awaleha/stygai-status/internal/system"
 	"github.com/awaleha/stygai-status/internal/zfs"
 )
@@ -26,6 +27,7 @@ type Deps struct {
 	Docker  func(context.Context) ([]docker.Container, error)
 	Care    func(context.Context) (care.Stats, error)
 	Library func(context.Context) (immich.Stats, error)
+	Site    func(context.Context) (pages.Stats, error)
 }
 
 type Raw struct {
@@ -38,6 +40,7 @@ type Raw struct {
 	DockerOK bool
 	Care     *care.Stats
 	Library  *immich.Stats
+	Site     *pages.Stats
 }
 
 type TickerFunc func(Raw) []TickerStory
@@ -115,6 +118,13 @@ func (b *Builder) collect(ctx context.Context) Raw {
 		b.log.Error("immich library collect failed", "err", err)
 	} else {
 		r.Library = &i
+	}
+
+	p, err := b.deps.Site(ctx)
+	if err != nil {
+		b.log.Error("pages collect failed", "err", err)
+	} else {
+		r.Site = &p
 	}
 
 	return r

@@ -70,8 +70,6 @@ func (c *Client) Photos(ctx context.Context) (*int, error) {
 }
 
 func (c *Client) Collect(ctx context.Context) (Stats, error) {
-	// call each dep once; a failed count stays nil
-	// a missing key disables the source; an API failure drops its item
 	photoCount, err := c.Photos(ctx)
 	if err != nil {
 		return Stats{}, err

@@ -12,6 +12,7 @@ import (
 	"github.com/awaleha/stygai-status/internal/healthchecks"
 	"github.com/awaleha/stygai-status/internal/host"
 	"github.com/awaleha/stygai-status/internal/immich"
+	"github.com/awaleha/stygai-status/internal/pages"
 	"github.com/awaleha/stygai-status/internal/snapshot"
 	"github.com/awaleha/stygai-status/internal/system"
 	"github.com/awaleha/stygai-status/internal/zfs"
@@ -25,7 +26,12 @@ func fullRaw() snapshot.Raw {
 	freeTiB := 10.4
 	free := uint64(freeTiB * float64(1<<40))
 	return snapshot.Raw{
-		Host: &host.Stats{ARCHitPct: ptrFloat(98)},
+		Host: &host.Stats{
+			ARCHitPct:      ptrFloat(98),
+			CPUTempC:       ptrFloat(45),
+			MemPressurePct: ptrFloat(1.2),
+			MemAvailPct:    ptrFloat(70),
+		},
 		System: &system.Stats{
 			Uptime:      22 * 24 * 3600,
 			CPUPct:      4,
@@ -55,6 +61,7 @@ func fullRaw() snapshot.Raw {
 			ChecksTotal: ptrInt(9),
 		},
 		Library: &immich.Stats{Photos: ptrInt(12431)},
+		Site:    &pages.Stats{Builds: ptrInt(16)},
 	}
 }
 
@@ -112,8 +119,8 @@ func TestBuildStoriesFixedOrder(t *testing.T) {
 		if len(s.Items) == 0 {
 			t.Errorf("story %q has no items; empty stories should be dropped", s.Key)
 		}
-		if len(s.Items) > maxItems {
-			t.Errorf("story %q has %d items, want at most %d", s.Key, len(s.Items), maxItems)
+		if len(s.Items) != maxItems {
+			t.Errorf("story %q has %d items, want exactly %d", s.Key, len(s.Items), maxItems)
 		}
 	}
 }
@@ -147,12 +154,23 @@ func TestBuildOmission(t *testing.T) {
 		}
 	})
 
-	t.Run("system nil drops machine and up/epoch only", func(t *testing.T) {
+	t.Run("system nil drops load/cpu and up/epoch only", func(t *testing.T) {
 		raw := fullRaw()
 		raw.System = nil
 		stories := Build(raw)
-		if got, want := storyKeys(stories), []string{"hoard", "care", "lore"}; !slices.Equal(got, want) {
+		if got, want := storyKeys(stories), []string{"machine", "hoard", "care", "lore"}; !slices.Equal(got, want) {
 			t.Fatalf("stories = %v, want %v", got, want)
+		}
+		machine := story(t, stories, "machine")
+		for _, key := range []string{"load", "cpu"} {
+			if _, ok := findItem(machine, key); ok {
+				t.Errorf("%s item present with nil System", key)
+			}
+		}
+		for _, key := range []string{"temp", "pressure", "ram"} {
+			if _, ok := findItem(machine, key); !ok {
+				t.Errorf("%s item missing with nil System", key)
+			}
 		}
 		lore := story(t, stories, "lore")
 		for _, key := range []string{"up", "epoch"} {
@@ -205,6 +223,29 @@ func TestBuildOmission(t *testing.T) {
 		}
 		if _, ok := findItem(hoard, "containers"); !ok {
 			t.Error("containers item missing with nil Photos")
+		}
+	})
+
+	t.Run("site nil omits builds only", func(t *testing.T) {
+		raw := fullRaw()
+		raw.Site = nil
+		lore := story(t, Build(raw), "lore")
+		if _, ok := findItem(lore, "builds"); ok {
+			t.Error("builds item present with nil Site")
+		}
+		for _, key := range []string{"up", "backups", "streak"} {
+			if _, ok := findItem(lore, key); !ok {
+				t.Errorf("%s item missing with nil Site", key)
+			}
+		}
+	})
+
+	t.Run("site without builds omits builds only", func(t *testing.T) {
+		raw := fullRaw()
+		raw.Site = &pages.Stats{}
+		lore := story(t, Build(raw), "lore")
+		if _, ok := findItem(lore, "builds"); ok {
+			t.Error("builds item present with nil Builds")
 		}
 	})
 
@@ -309,6 +350,10 @@ func TestItemFormatting(t *testing.T) {
 	if streak.Value != "3" || streak.Unit != "d" {
 		t.Errorf("streak = %+v, want 3 d", streak)
 	}
+	builds := item(t, lore, "builds")
+	if builds.Value != "16" || builds.Unit != "" || builds.Tone != "" || builds.Label != "builds" {
+		t.Errorf("builds = %+v, want 16 labelled builds with no unit or tone", builds)
+	}
 }
 
 func TestHoardItemOrder(t *testing.T) {
@@ -401,12 +446,24 @@ func TestCapItems(t *testing.T) {
 
 func TestLoreItemOrder(t *testing.T) {
 	lore := story(t, Build(fullRaw()), "lore")
-	want := []string{"up", "epoch", "backups", "streak"}
+	want := []string{"up", "epoch", "backups", "streak", "builds"}
 	got := make([]string, len(lore.Items))
 	for i, it := range lore.Items {
 		got[i] = it.Key
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("lore items = %v, want %v", got, want)
+	}
+}
+
+func TestSiteOmittedLeavesNineteenItems(t *testing.T) {
+	raw := fullRaw()
+	raw.Site = nil
+	n := 0
+	for _, s := range Build(raw) {
+		n += len(s.Items)
+	}
+	if n != 19 {
+		t.Errorf("items without Site = %d, want 19", n)
 	}
 }

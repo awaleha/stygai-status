@@ -22,6 +22,7 @@ import (
 	"github.com/awaleha/stygai-status/internal/healthchecks"
 	"github.com/awaleha/stygai-status/internal/host"
 	"github.com/awaleha/stygai-status/internal/immich"
+	"github.com/awaleha/stygai-status/internal/pages"
 	"github.com/awaleha/stygai-status/internal/snapshot"
 	"github.com/awaleha/stygai-status/internal/system"
 	"github.com/awaleha/stygai-status/internal/ticker"
@@ -167,6 +168,12 @@ func main() {
 		Checks: hc.List,
 	}
 
+	cfToken, cfAccount, cfProject := os.Getenv("CF_API_TOKEN"), os.Getenv("CF_ACCOUNT_ID"), os.Getenv("CF_PAGES_PROJECT")
+	if cfToken == "" || cfAccount == "" || cfProject == "" {
+		slog.Warn("cloudflare pages not configured; builds omitted")
+	}
+	pc := pages.New("https://api.cloudflare.com/client/v4", cfAccount, cfProject, cfToken)
+
 	builder := snapshot.NewBuilder(version, snapshot.Deps{
 		Host:    host.Collect,
 		System:  system.Collect,
@@ -176,6 +183,7 @@ func main() {
 		Docker:  docker.List,
 		Care:    careDeps.Collect,
 		Library: ic.Collect,
+		Site:    pc.Collect,
 	}, slog.Default())
 	builder.Ticker = ticker.Build
 	mux := newMux(builder)

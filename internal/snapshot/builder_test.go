@@ -12,6 +12,7 @@ import (
 	"github.com/awaleha/stygai-status/internal/docker"
 	"github.com/awaleha/stygai-status/internal/host"
 	"github.com/awaleha/stygai-status/internal/immich"
+	"github.com/awaleha/stygai-status/internal/pages"
 	"github.com/awaleha/stygai-status/internal/system"
 	"github.com/awaleha/stygai-status/internal/zfs"
 )
@@ -54,11 +55,15 @@ func TestBuildOnePass(t *testing.T) {
 			track("library")
 			return immich.Stats{}, nil
 		},
+		Site: func(context.Context) (pages.Stats, error) {
+			track("site")
+			return pages.Stats{}, nil
+		},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	snap := b.Build(context.Background())
 
-	for _, name := range []string{"host", "system", "zfs", "backups", "history", "docker", "care", "library"} {
+	for _, name := range []string{"host", "system", "zfs", "backups", "history", "docker", "care", "library", "site"} {
 		if calls[name] != 1 {
 			t.Errorf("%s called %d times, want 1", name, calls[name])
 		}

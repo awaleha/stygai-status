@@ -30,7 +30,8 @@ oldtown  == my home pc
                  ├── gopsutil ───────────────────► cpu, ram, disks, load
                  ├── docker socket API ──────────► containers
                  ├── healthchecks API ─► backup set, ping counts, checks
-                 └── immich API (asset.statistics) ► photo count
+                 ├── immich API (asset.statistics) ► photo count
+                 └── Cloudflare Pages API ─────────► site builds (production)
 ```
 
 ## Endpoints
@@ -42,7 +43,7 @@ oldtown  == my home pc
 
 ## Quickstart
 
-`HC_URL`/`HC_KEY` (Healthchecks read key), `HC_RW_KEY` (read-write key for ping history), and `IMMICH_URL`/`IMMICH_KEY` (Immich API key) are optional. Without the read key the backup set and checks items are omitted; `HC_RW_KEY` enables the lore `backups` count and `streak` from ping history, while archive and the footer still work without it. The Immich key needs only `asset.statistics`; inside the compose network the URL is `http://immich_server:2283`. `notify` needs `NTFY_URL`, plus `NTFY_TOKEN` if the topic requires auth. See `.env.example`.
+`HC_URL`/`HC_KEY` (Healthchecks read key), `HC_RW_KEY` (read-write key for ping history), and `IMMICH_URL`/`IMMICH_KEY` (Immich API key) are optional. Without the read key the backup set and checks items are omitted; `HC_RW_KEY` enables the lore `backups` count and `streak` from ping history, while archive and the footer still work without it. The Immich key needs only `asset.statistics`; inside the compose network the URL is `http://immich_server:2283`. `CF_API_TOKEN` (Cloudflare Pages:Read), `CF_ACCOUNT_ID`, and `CF_PAGES_PROJECT` (`personal-website`) add the lore `builds` count: one GET to the Pages deployments endpoint with `env=production&per_page=1`, reading `result_info.total_count`; omit any of the three and `builds` is left out. `notify` needs `NTFY_URL`, plus `NTFY_TOKEN` if the topic requires auth. See `.env.example`.
 
 ```sh
 go run ./cmd/stygai-status            # API on :8082
@@ -97,4 +98,4 @@ It joins the homepage and `traefik_proxy` networks; the API publishes no host po
 
 - Tailnet-only. The API publishes no host ports — it lives on the internal docker network; Homepage fetches it server-side.
 - No auth on the API itself. Access control is the tailnet plus the internal network.
-- Docker socket mounted read-only; Healthchecks and Immich use read-only API keys, and the Immich key carries only `asset.statistics`.
+- Docker socket mounted read-only; Healthchecks, Immich, and Cloudflare use read-only API keys, and the Immich key carries only `asset.statistics`.

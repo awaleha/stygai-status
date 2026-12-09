@@ -269,6 +269,15 @@ func loreStory(raw snapshot.Raw) snapshot.TickerStory {
 			},
 		)
 	}
+	if raw.Site != nil && raw.Site.Builds != nil {
+		items = append(items,
+			snapshot.TickerItem{
+				Key:   "builds",
+				Label: "builds",
+				Value: fmt.Sprintf("%d", *raw.Site.Builds),
+			},
+		)
+	}
 	return snapshot.TickerStory{Key: "lore", Label: "lore", Items: capItems(items)}
 }
 
