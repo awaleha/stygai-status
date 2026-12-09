@@ -18,19 +18,20 @@ type Stats struct {
 type Deps struct {
 	GCert  func(ctx context.Context) (*int, error)
 	OCert  func(ctx context.Context) (*int, error)
-	Checks func(ctx context.Context) (up, total int, err error)
+	Checks func(ctx context.Context) ([]healthchecks.Check, error)
 }
 
-func Collect(ctx context.Context, deps Deps) (Stats, error) {
+func (deps Deps) Collect(ctx context.Context) (Stats, error) {
 	g, gErr := deps.GCert(ctx)
 	o, oErr := deps.OCert(ctx)
-	cu, ct, cErr := deps.Checks(ctx)
+	list, cErr := deps.Checks(ctx)
 	var upPtr, totalPtr *int
 	if cErr == nil {
-		upPtr, totalPtr = &cu, &ct
+		up, total := CountChecks(list)
+		upPtr, totalPtr = &up, &total
 	}
 
-	if g == nil && o == nil && cErr != nil {
+	if gErr != nil && oErr != nil && cErr != nil {
 		return Stats{}, fmt.Errorf("care: all facts failed: %w", errors.Join(gErr, oErr, cErr))
 	}
 	return Stats{GCertDays: g, OCertDays: o, ChecksUp: upPtr, ChecksTotal: totalPtr}, nil

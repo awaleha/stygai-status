@@ -27,6 +27,7 @@ var ErrNotFound = errors.New("not found")
 var ErrBadGateway = errors.New("invalid response from server")
 var ErrInternal = errors.New("internal server error")
 var ErrUnavailable = errors.New("service unavailable")
+var ErrNotConfigured = errors.New("healthchecks not configured")
 
 func New(baseUrl, key string) *Client {
 	c := &http.Client{
@@ -35,7 +36,10 @@ func New(baseUrl, key string) *Client {
 	return &Client{baseUrl, key, c}
 }
 
-func (c *Client) Checks(ctx context.Context) ([]Check, error) {
+func (c *Client) List(ctx context.Context) ([]Check, error) {
+	if c.baseUrl == "" || c.key == "" {
+		return nil, ErrNotConfigured
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", c.baseUrl+"/api/v1/checks/", nil)
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w, %w", ErrBadRequest, err)
@@ -66,8 +70,8 @@ func (c *Client) Checks(ctx context.Context) ([]Check, error) {
 	return wrapper.Checks, nil
 }
 
-func (c *Client) Check(ctx context.Context, name string) (Check, error) {
-	list, err := c.Checks(ctx)
+func (c *Client) ByName(ctx context.Context, name string) (Check, error) {
+	list, err := c.List(ctx)
 	if err != nil {
 		return Check{}, err
 	}

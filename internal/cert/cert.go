@@ -33,3 +33,9 @@ func daysUntil(notAfter, now time.Time) int {
 	// next 24 hours or expired within the last 24 hours.
 	return int(notAfter.Sub(now) / (24 * time.Hour))
 }
+
+func DaysFor(addr, serverName string) func(context.Context) (*int, error) {
+	return func(ctx context.Context) (*int, error) {
+		return Days(ctx, addr, serverName)
+	}
+}

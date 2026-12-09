@@ -29,7 +29,7 @@ func TestClientCheck(t *testing.T) {
 		}))
 		defer ts.Close()
 
-		c, err := New(ts.URL, "test-key").Check(context.Background(), "oldtown-restic")
+		c, err := New(ts.URL, "test-key").ByName(context.Background(), "oldtown-restic")
 		if err != nil {
 			t.Fatalf("Check: %v", err)
 		}
@@ -52,7 +52,7 @@ func TestClientCheck(t *testing.T) {
 		}))
 		defer ts.Close()
 
-		c, err := New(ts.URL, "test-key").Check(context.Background(), "oldtown-restic")
+		c, err := New(ts.URL, "test-key").ByName(context.Background(), "oldtown-restic")
 		if err != nil {
 			t.Fatalf("Check: %v", err)
 		}
@@ -70,7 +70,7 @@ func TestClientCheck(t *testing.T) {
 		}))
 		defer ts.Close()
 
-		_, err := New(ts.URL, "test-key").Check(context.Background(), "oldtown-restic")
+		_, err := New(ts.URL, "test-key").ByName(context.Background(), "oldtown-restic")
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("err = %v, want ErrNotFound", err)
 		}
@@ -82,7 +82,7 @@ func TestClientCheck(t *testing.T) {
 		}))
 		defer ts.Close()
 
-		_, err := New(ts.URL, "test-key").Check(context.Background(), "oldtown-restic")
+		_, err := New(ts.URL, "test-key").ByName(context.Background(), "oldtown-restic")
 		if !errors.Is(err, ErrBadGateway) {
 			t.Errorf("err = %v, want ErrBadGateway", err)
 		}
