@@ -40,7 +40,7 @@ func (c *Client) List(ctx context.Context) ([]Check, error) {
 	if c.baseUrl == "" || c.key == "" {
 		return nil, ErrNotConfigured
 	}
-	req, err := http.NewRequestWithContext(ctx, "GET", c.baseUrl+"/api/v1/checks/", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", c.baseUrl+"/api/v3/checks/", nil)
 	if err != nil {
 		return nil, fmt.Errorf("creating request: %w, %w", ErrBadRequest, err)
 	}

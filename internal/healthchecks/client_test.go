@@ -18,8 +18,8 @@ func TestClientCheck(t *testing.T) {
 			if r.Method != http.MethodGet {
 				t.Errorf("method = %s, want GET", r.Method)
 			}
-			if r.URL.Path != "/api/v1/checks/" {
-				t.Errorf("path = %q, want /api/v1/checks/", r.URL.Path)
+			if r.URL.Path != "/api/v3/checks/" {
+				t.Errorf("path = %q, want /api/v3/checks/", r.URL.Path)
 			}
 			json.NewEncoder(w).Encode(map[string]any{
 				"checks": []map[string]any{
