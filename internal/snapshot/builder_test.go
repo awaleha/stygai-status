@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,7 +21,17 @@ import (
 func TestBuildOnePass(t *testing.T) {
 	last := time.Date(2026, 12, 8, 16, 19, 56, 0, time.UTC)
 	calls := map[string]int{}
-	track := func(name string) { calls[name]++ }
+	var mu sync.Mutex
+	track := func(name string) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls[name]++
+	}
+	count := func(name string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return calls[name]
+	}
 
 	b := NewBuilder("test", Deps{
 		Host: func(context.Context) (host.Stats, error) {
@@ -64,8 +75,8 @@ func TestBuildOnePass(t *testing.T) {
 	snap := b.Build(context.Background())
 
 	for _, name := range []string{"host", "system", "zfs", "backups", "history", "docker", "care", "library", "site"} {
-		if calls[name] != 1 {
-			t.Errorf("%s called %d times, want 1", name, calls[name])
+		if count(name) != 1 {
+			t.Errorf("%s called %d times, want 1", name, count(name))
 		}
 	}
 	if snap.Footer == nil || snap.Footer.BackupLastSuccess == nil {
