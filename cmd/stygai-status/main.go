@@ -131,30 +131,16 @@ func main() {
 		os.Exit(1)
 	}
 
-	hcURL, hcKey := os.Getenv("HC_URL"), os.Getenv("HC_KEY")
-	if hcURL == "" || hcKey == "" {
-		slog.Warn("healthchecks not configured; backup and checks omitted")
+	hcURL, hcRWKey := os.Getenv("HC_URL"), os.Getenv("HC_RW_KEY")
+	if hcURL == "" || hcRWKey == "" {
+		slog.Warn("healthchecks not configured; backups, history and checks omitted")
 	}
-	hc := healthchecks.New(hcURL, hcKey)
+	hcRW := healthchecks.New(hcURL, hcRWKey)
 
-	hcRWKey := os.Getenv("HC_RW_KEY")
-	var history func(context.Context) (backup.History, error)
-	if hcRWKey != "" {
-		hcRW := healthchecks.New(hcURL, hcRWKey)
-		hd := backup.HistoryDeps{
-			List:  hcRW.List,
-			Pings: hcRW.Pings,
-			Now:   time.Now,
-		}
-		history = hd.Collect
-	} else {
-		slog.Warn("healthchecks read-write key not configured; backups and streak omitted")
-		history = func(context.Context) (backup.History, error) {
-			return backup.History{}, healthchecks.ErrNotConfigured
-		}
+	hd := backup.HistoryDeps{
+		Pings: hcRW.Pings,
+		Now:   time.Now,
 	}
-
-	backups := backup.Deps{List: hc.List}
 
 	immichURL, immichKey := os.Getenv("IMMICH_URL"), os.Getenv("IMMICH_KEY")
 	if immichURL == "" || immichKey == "" {
@@ -163,9 +149,8 @@ func main() {
 	ic := immich.New(immichURL, immichKey)
 
 	careDeps := care.Deps{
-		GCert:  cert.DaysFor("traefik:443", "home.awalehassan.com"),
-		OCert:  cert.DaysFor("awalehassan.com:443", "awalehassan.com"),
-		Checks: hc.List,
+		GCert: cert.DaysFor("traefik:443", "home.awalehassan.com"),
+		OCert: cert.DaysFor("awalehassan.com:443", "awalehassan.com"),
 	}
 
 	cfToken, cfAccount, cfProject := os.Getenv("CF_API_TOKEN"), os.Getenv("CF_ACCOUNT_ID"), os.Getenv("CF_PAGES_PROJECT")
@@ -175,11 +160,12 @@ func main() {
 	pc := pages.New("https://api.cloudflare.com/client/v4", cfAccount, cfProject, cfToken)
 
 	builder := snapshot.NewBuilder(version, snapshot.Deps{
+		Checks:  hcRW.List,
 		Host:    host.Collect,
 		System:  system.Collect,
 		ZFS:     zfs.Status,
-		Backups: backups.Collect,
-		History: history,
+		Backups: backup.Collect,
+		History: hd.Collect,
 		Docker:  docker.List,
 		Care:    careDeps.Collect,
 		Library: ic.Collect,

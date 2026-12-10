@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -19,13 +20,14 @@ import (
 )
 
 type Deps struct {
+	Checks  func(context.Context) ([]healthchecks.Check, error)
+	Backups func(context.Context, []healthchecks.Check) (backup.Stats, error)
+	History func(context.Context, []healthchecks.Check) (backup.History, error)
+	Care    func(context.Context, []healthchecks.Check) (care.Stats, error)
 	Host    func(context.Context) (host.Stats, error)
 	System  func() (system.Stats, error)
 	ZFS     func(context.Context) (zfs.Pool, error)
-	Backups func(context.Context) (backup.Stats, error)
-	History func(context.Context) (backup.History, error)
 	Docker  func(context.Context) ([]docker.Container, error)
-	Care    func(context.Context) (care.Stats, error)
 	Library func(context.Context) (immich.Stats, error)
 	Site    func(context.Context) (pages.Stats, error)
 }
@@ -58,75 +60,122 @@ func NewBuilder(version string, deps Deps, log *slog.Logger) *Builder {
 }
 
 func (b *Builder) collect(ctx context.Context) Raw {
-	// call each dep exactly once; on error log and leave the raw field empty
 
 	r := Raw{}
-	h, err := b.deps.Host(ctx)
-	if err != nil {
-		b.log.Error("host collect failed", "err", err)
-	} else {
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		c, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		h, err := b.deps.Host(c)
+		if err != nil {
+			b.log.Error("host collect failed", "err", err)
+			return
+		}
 		r.Host = &h
-	}
+		return
+	})
 
-	s, err := b.deps.System()
-	if err != nil {
-		b.log.Error("system collect failed", "err", err)
-	} else {
+	wg.Go(func() {
+		s, err := b.deps.System()
+		if err != nil {
+			b.log.Error("system collect failed", "err", err)
+			return
+		}
 		r.System = &s
-	}
+	})
 
-	z, err := b.deps.ZFS(ctx)
-	if err != nil {
-		b.log.Error("zfs collect failed", "err", err)
-	} else {
+	wg.Go(func() {
+		c, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		z, err := b.deps.ZFS(c)
+		if err != nil {
+			b.log.Error("zfs collect failed", "err", err)
+			return
+		}
 		r.ZFS = &z
-	}
+	})
 
-	bp, err := b.deps.Backups(ctx)
-	if errors.Is(err, healthchecks.ErrNotConfigured) {
-	} else if err != nil {
-		b.log.Error("backups collect failed", "err", err)
-	} else {
-		r.Backups = &bp
-	}
-
-	hs, err := b.deps.History(ctx)
-	if errors.Is(err, healthchecks.ErrNotConfigured) {
-	} else if err != nil {
-		b.log.Error("history collect failed", "err", err)
-	} else {
-		r.History = &hs
-	}
-
-	d, err := b.deps.Docker(ctx)
-	if err != nil {
-		b.log.Error("docker collect failed", "err", err)
-	} else {
+	wg.Go(func() {
+		c, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		d, err := b.deps.Docker(c)
+		if err != nil {
+			b.log.Error("docker collect failed", "err", err)
+			return
+		}
 		r.Docker = d
 		r.DockerOK = true
-	}
+	})
 
-	c, err := b.deps.Care(ctx)
-	if err != nil {
-		b.log.Error("care collect failed", "err", err)
-	} else {
-		r.Care = &c
-	}
-
-	i, err := b.deps.Library(ctx)
-	if err != nil {
-		b.log.Error("immich library collect failed", "err", err)
-	} else {
+	wg.Go(func() {
+		c, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		i, err := b.deps.Library(c)
+		if err != nil {
+			b.log.Error("immich library collect failed", "err", err)
+			return
+		}
 		r.Library = &i
-	}
+	})
 
-	p, err := b.deps.Site(ctx)
-	if err != nil {
-		b.log.Error("pages collect failed", "err", err)
-	} else {
+	wg.Go(func() {
+		c, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		p, err := b.deps.Site(c)
+		if err != nil {
+			b.log.Error("pages collect failed", "err", err)
+			return
+		}
 		r.Site = &p
+	})
+
+	checksCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	checks, err := b.deps.Checks(checksCtx)
+	cancel()
+	switch {
+	case err != nil:
+		checks = nil
+		if !errors.Is(err, healthchecks.ErrNotConfigured) {
+			b.log.Error("checks collect failed", "err", err)
+		}
+	case checks == nil:
+		checks = []healthchecks.Check{}
 	}
 
+	if checks != nil {
+		wg.Go(func() {
+			c, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			bp, err := b.deps.Backups(c, checks)
+			if err != nil {
+				b.log.Error("backups collect failed", "err", err)
+				return
+			}
+			r.Backups = &bp
+		})
+		wg.Go(func() {
+			c, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			hs, err := b.deps.History(c, checks)
+			if err != nil {
+				b.log.Error("history collect failed", "err", err)
+				return
+			}
+			r.History = &hs
+		})
+	}
+	wg.Go(func() {
+		c, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		care, err := b.deps.Care(c, checks)
+		if err != nil {
+			b.log.Error("care collect failed", "err", err)
+			return
+		}
+		r.Care = &care
+	})
+
+	wg.Wait()
 	return r
 }
 
