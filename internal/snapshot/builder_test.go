@@ -123,6 +123,8 @@ func TestBuildChecksFailure(t *testing.T) {
 	boom := errors.New("checks down")
 	var careList []healthchecks.Check
 	careCalls := 0
+	backupsCalls := 0
+	historyCalls := 0
 
 	b := NewBuilder("test", Deps{
 		Checks: func(context.Context) ([]healthchecks.Check, error) { return nil, boom },
@@ -136,9 +138,11 @@ func TestBuildChecksFailure(t *testing.T) {
 			return zfs.Pool{}, nil
 		},
 		Backups: func(context.Context, []healthchecks.Check) (backup.Stats, error) {
+			backupsCalls++
 			return backup.Stats{}, backup.ErrNoChecks
 		},
 		History: func(context.Context, []healthchecks.Check) (backup.History, error) {
+			historyCalls++
 			return backup.History{}, backup.ErrNoChecks
 		},
 		Docker: func(context.Context) ([]docker.Container, error) {
@@ -180,6 +184,9 @@ func TestBuildChecksFailure(t *testing.T) {
 	}
 	if careCalls != 1 {
 		t.Errorf("care called %d times, want 1", careCalls)
+	}
+	if backupsCalls != 0 || historyCalls != 0 {
+		t.Errorf("checks failed but backups calls=%d history calls=%d, want 0", backupsCalls, historyCalls)
 	}
 }
 
