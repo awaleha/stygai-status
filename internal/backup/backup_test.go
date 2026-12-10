@@ -80,29 +80,22 @@ func TestLatestSuccess(t *testing.T) {
 	})
 }
 
-func TestDepsCollect(t *testing.T) {
+func TestCollectFromList(t *testing.T) {
 	older := time.Date(2026, 12, 8, 7, 30, 0, 0, time.UTC)
 	newest := time.Date(2026, 12, 8, 16, 19, 56, 0, time.UTC)
 
-	t.Run("selects the set, latest success, one list call", func(t *testing.T) {
-		calls := 0
-		d := Deps{List: func(context.Context) ([]healthchecks.Check, error) {
-			calls++
-			return []healthchecks.Check{
-				{Name: "a", Tags: "backup", Status: "up", LastPing: &older},
-				{Name: "b", Tags: "zfs backup", Status: "up", LastPing: &newest},
-				{Name: "c", Tags: "restic", Status: "up", LastPing: &newest},
-				{Name: "p", Tags: "backup", Status: "paused", LastPing: &newest},
-				{Name: "n", Tags: "backup", Status: "up"},
-			}, nil
-		}}
+	t.Run("selects the set and latest success", func(t *testing.T) {
+		list := []healthchecks.Check{
+			{Name: "a", Tags: "backup", Status: "up", LastPing: &older},
+			{Name: "b", Tags: "zfs backup", Status: "up", LastPing: &newest},
+			{Name: "c", Tags: "restic", Status: "up", LastPing: &newest},
+			{Name: "p", Tags: "backup", Status: "paused", LastPing: &newest},
+			{Name: "n", Tags: "backup", Status: "up"},
+		}
 
-		st, err := d.Collect(context.Background())
+		st, err := Collect(context.Background(), list)
 		if err != nil {
 			t.Fatalf("Collect: %v", err)
-		}
-		if calls != 1 {
-			t.Errorf("List calls = %d, want 1", calls)
 		}
 		if want := []string{"a", "b", "n"}; !slices.Equal(checkNames(st.Checks), want) {
 			t.Errorf("Checks = %v, want %v", checkNames(st.Checks), want)
@@ -112,20 +105,15 @@ func TestDepsCollect(t *testing.T) {
 		}
 	})
 
-	t.Run("list error is wrapped", func(t *testing.T) {
-		d := Deps{List: func(context.Context) ([]healthchecks.Check, error) {
-			return nil, healthchecks.ErrNotConfigured
-		}}
-		if _, err := d.Collect(context.Background()); !errors.Is(err, healthchecks.ErrNotConfigured) {
-			t.Errorf("err = %v, want ErrNotConfigured", err)
+	t.Run("nil list", func(t *testing.T) {
+		if _, err := Collect(context.Background(), nil); !errors.Is(err, ErrNoChecks) {
+			t.Errorf("err = %v, want ErrNoChecks", err)
 		}
 	})
 
 	t.Run("empty set", func(t *testing.T) {
-		d := Deps{List: func(context.Context) ([]healthchecks.Check, error) {
-			return []healthchecks.Check{{Name: "c", Tags: "restic", Status: "up"}}, nil
-		}}
-		if _, err := d.Collect(context.Background()); !errors.Is(err, ErrNoChecks) {
+		list := []healthchecks.Check{{Name: "c", Tags: "restic", Status: "up"}}
+		if _, err := Collect(context.Background(), list); !errors.Is(err, ErrNoChecks) {
 			t.Errorf("err = %v, want ErrNoChecks", err)
 		}
 	})
@@ -136,19 +124,15 @@ func TestHistoryCollect(t *testing.T) {
 	day := 24 * time.Hour
 
 	t.Run("counts successes and takes the minimum streak", func(t *testing.T) {
-		listCalls := 0
 		nowCalls := 0
 		pingsCalls := map[string]int{}
+		list := []healthchecks.Check{
+			{Name: "a", UUID: "u1", Tags: "backup", Status: "up"},
+			{Name: "b", UUID: "u2", Tags: "backup", Status: "up"},
+			{Name: "skip", UUID: "u3", Tags: "restic", Status: "up"},
+			{Name: "paused", UUID: "u4", Tags: "backup", Status: "paused"},
+		}
 		d := HistoryDeps{
-			List: func(context.Context) ([]healthchecks.Check, error) {
-				listCalls++
-				return []healthchecks.Check{
-					{Name: "a", UUID: "u1", Tags: "backup", Status: "up"},
-					{Name: "b", UUID: "u2", Tags: "backup", Status: "up"},
-					{Name: "skip", UUID: "u3", Tags: "restic", Status: "up"},
-					{Name: "paused", UUID: "u4", Tags: "backup", Status: "paused"},
-				}, nil
-			},
 			Pings: func(_ context.Context, uuid string) ([]healthchecks.Ping, error) {
 				pingsCalls[uuid]++
 				switch uuid {
@@ -169,15 +153,12 @@ func TestHistoryCollect(t *testing.T) {
 			Now: func() time.Time { nowCalls++; return now },
 		}
 
-		h, err := d.Collect(context.Background())
+		h, err := d.Collect(context.Background(), list)
 		if err != nil {
 			t.Fatalf("Collect: %v", err)
 		}
 		if h.Runs != 3 || h.Streak != 3 {
 			t.Errorf("History = %+v, want Runs 3, Streak 3", h)
-		}
-		if listCalls != 1 {
-			t.Errorf("List calls = %d, want 1", listCalls)
 		}
 		if nowCalls != 1 {
 			t.Errorf("Now calls = %d, want 1", nowCalls)
@@ -191,13 +172,11 @@ func TestHistoryCollect(t *testing.T) {
 	})
 
 	t.Run("failure breaks the run and is not a run", func(t *testing.T) {
+		list := []healthchecks.Check{
+			{Name: "a", UUID: "u1", Tags: "backup", Status: "up"},
+			{Name: "b", UUID: "u2", Tags: "backup", Status: "up"},
+		}
 		d := HistoryDeps{
-			List: func(context.Context) ([]healthchecks.Check, error) {
-				return []healthchecks.Check{
-					{Name: "a", UUID: "u1", Tags: "backup", Status: "up"},
-					{Name: "b", UUID: "u2", Tags: "backup", Status: "up"},
-				}, nil
-			},
 			Pings: func(_ context.Context, uuid string) ([]healthchecks.Ping, error) {
 				if uuid == "u1" {
 					return []healthchecks.Ping{
@@ -213,7 +192,7 @@ func TestHistoryCollect(t *testing.T) {
 			Now: func() time.Time { return now },
 		}
 
-		h, err := d.Collect(context.Background())
+		h, err := d.Collect(context.Background(), list)
 		if err != nil {
 			t.Fatalf("Collect: %v", err)
 		}
@@ -222,58 +201,45 @@ func TestHistoryCollect(t *testing.T) {
 		}
 	})
 
-	t.Run("list error", func(t *testing.T) {
-		d := HistoryDeps{
-			List: func(context.Context) ([]healthchecks.Check, error) {
-				return nil, healthchecks.ErrNotConfigured
-			},
-			Now: func() time.Time { return now },
-		}
-		if _, err := d.Collect(context.Background()); !errors.Is(err, healthchecks.ErrNotConfigured) {
-			t.Errorf("err = %v, want ErrNotConfigured", err)
+	t.Run("nil list", func(t *testing.T) {
+		d := HistoryDeps{Now: func() time.Time { return now }}
+		if _, err := d.Collect(context.Background(), nil); !errors.Is(err, ErrNoChecks) {
+			t.Errorf("err = %v, want ErrNoChecks", err)
 		}
 	})
 
 	t.Run("empty set", func(t *testing.T) {
-		d := HistoryDeps{
-			List: func(context.Context) ([]healthchecks.Check, error) {
-				return []healthchecks.Check{{Name: "c", Tags: "restic", Status: "up"}}, nil
-			},
-			Now: func() time.Time { return now },
-		}
-		if _, err := d.Collect(context.Background()); !errors.Is(err, ErrNoChecks) {
+		list := []healthchecks.Check{{Name: "c", Tags: "restic", Status: "up"}}
+		d := HistoryDeps{Now: func() time.Time { return now }}
+		if _, err := d.Collect(context.Background(), list); !errors.Is(err, ErrNoChecks) {
 			t.Errorf("err = %v, want ErrNoChecks", err)
 		}
 	})
 
 	t.Run("empty uuid", func(t *testing.T) {
+		list := []healthchecks.Check{{Name: "a", Tags: "backup", Status: "up"}}
 		d := HistoryDeps{
-			List: func(context.Context) ([]healthchecks.Check, error) {
-				return []healthchecks.Check{{Name: "a", Tags: "backup", Status: "up"}}, nil
-			},
 			Pings: func(context.Context, string) ([]healthchecks.Ping, error) {
 				t.Error("Pings called for a check without uuid")
 				return nil, nil
 			},
 			Now: func() time.Time { return now },
 		}
-		if _, err := d.Collect(context.Background()); err == nil {
+		if _, err := d.Collect(context.Background(), list); err == nil {
 			t.Error("err = nil, want a uuid error")
 		}
 	})
 
 	t.Run("pings error", func(t *testing.T) {
 		boom := errors.New("pings down")
+		list := []healthchecks.Check{{Name: "a", UUID: "u1", Tags: "backup", Status: "up"}}
 		d := HistoryDeps{
-			List: func(context.Context) ([]healthchecks.Check, error) {
-				return []healthchecks.Check{{Name: "a", UUID: "u1", Tags: "backup", Status: "up"}}, nil
-			},
 			Pings: func(context.Context, string) ([]healthchecks.Ping, error) {
 				return nil, boom
 			},
 			Now: func() time.Time { return now },
 		}
-		h, err := d.Collect(context.Background())
+		h, err := d.Collect(context.Background(), list)
 		if !errors.Is(err, boom) {
 			t.Errorf("err = %v, want %v", err, boom)
 		}
