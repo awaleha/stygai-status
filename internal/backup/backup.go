@@ -19,15 +19,7 @@ type Stats struct {
 	LastSuccess *time.Time
 }
 
-type Deps struct {
-	List func(context.Context) ([]healthchecks.Check, error)
-}
-
-func (d Deps) Collect(ctx context.Context) (Stats, error) {
-	list, err := d.List(ctx)
-	if err != nil {
-		return Stats{}, fmt.Errorf("backups: getting healthchecks list: %w", err)
-	}
+func Collect(ctx context.Context, list []healthchecks.Check) (Stats, error) {
 	backups := Select(list, Tag)
 	if len(backups) == 0 {
 		return Stats{}, ErrNoChecks
@@ -41,16 +33,11 @@ type History struct {
 }
 
 type HistoryDeps struct {
-	List  func(context.Context) ([]healthchecks.Check, error)
 	Pings func(context.Context, string) ([]healthchecks.Ping, error)
 	Now   func() time.Time
 }
 
-func (d HistoryDeps) Collect(ctx context.Context) (History, error) {
-	list, err := d.List(ctx)
-	if err != nil {
-		return History{}, fmt.Errorf("history: getting healthchecks list: %w", err)
-	}
+func (d HistoryDeps) Collect(ctx context.Context, list []healthchecks.Check) (History, error) {
 	set := Select(list, Tag)
 	if len(set) == 0 {
 		return History{}, ErrNoChecks

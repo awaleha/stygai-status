@@ -42,21 +42,19 @@ func TestCountChecks(t *testing.T) {
 	}
 }
 
-func collect(deps Deps) (Stats, error) {
-	return deps.Collect(context.Background())
+func collect(deps Deps, list []healthchecks.Check) (Stats, error) {
+	return deps.Collect(context.Background(), list)
 }
 
 func TestCollect(t *testing.T) {
 	errG := errors.New("g cert failed")
 	errO := errors.New("o cert failed")
-	errC := errors.New("checks failed")
 
 	t.Run("all facts", func(t *testing.T) {
 		got, err := collect(Deps{
-			GCert:  certValue(73),
-			OCert:  certValue(75),
-			Checks: checksValue(9, 9),
-		})
+			GCert: certValue(73),
+			OCert: certValue(75),
+		}, checkList(9, 9))
 		if err != nil {
 			t.Fatalf("Collect: %v", err)
 		}
@@ -68,10 +66,9 @@ func TestCollect(t *testing.T) {
 
 	t.Run("one cert fails", func(t *testing.T) {
 		got, err := collect(Deps{
-			GCert:  certError(errG),
-			OCert:  certValue(75),
-			Checks: checksValue(8, 9),
-		})
+			GCert: certError(errG),
+			OCert: certValue(75),
+		}, checkList(8, 9))
 		if err != nil {
 			t.Fatalf("Collect: %v", err)
 		}
@@ -81,12 +78,11 @@ func TestCollect(t *testing.T) {
 		assertDays(t, "ChecksTotal", got.ChecksTotal, 9)
 	})
 
-	t.Run("checks fail", func(t *testing.T) {
+	t.Run("checks unavailable", func(t *testing.T) {
 		got, err := collect(Deps{
-			GCert:  certValue(73),
-			OCert:  certValue(75),
-			Checks: checksError(errC),
-		})
+			GCert: certValue(73),
+			OCert: certValue(75),
+		}, nil)
 		if err != nil {
 			t.Fatalf("Collect: %v", err)
 		}
@@ -98,10 +94,9 @@ func TestCollect(t *testing.T) {
 
 	t.Run("only checks survives", func(t *testing.T) {
 		got, err := collect(Deps{
-			GCert:  certError(errG),
-			OCert:  certError(errO),
-			Checks: checksValue(9, 9),
-		})
+			GCert: certError(errG),
+			OCert: certError(errO),
+		}, checkList(9, 9))
 		if err != nil {
 			t.Fatalf("Collect: %v", err)
 		}
@@ -113,20 +108,31 @@ func TestCollect(t *testing.T) {
 
 	t.Run("all facts fail", func(t *testing.T) {
 		got, err := collect(Deps{
-			GCert:  certError(errG),
-			OCert:  certError(errO),
-			Checks: checksError(errC),
-		})
+			GCert: certError(errG),
+			OCert: certError(errO),
+		}, nil)
 		if err == nil {
 			t.Fatal("Collect = nil error, want all facts failed")
 		}
-		if !errors.Is(err, errG) || !errors.Is(err, errO) || !errors.Is(err, errC) {
-			t.Errorf("Collect error = %v, want it to join all three causes", err)
+		if !errors.Is(err, errG) || !errors.Is(err, errO) {
+			t.Errorf("Collect error = %v, want it to join both cert causes", err)
 		}
 		assertNil(t, "GCertDays", got.GCertDays)
 		assertNil(t, "OCertDays", got.OCertDays)
 		assertNil(t, "ChecksUp", got.ChecksUp)
 		assertNil(t, "ChecksTotal", got.ChecksTotal)
+	})
+
+	t.Run("empty list is zero, not unavailable", func(t *testing.T) {
+		got, err := collect(Deps{
+			GCert: certValue(73),
+			OCert: certValue(75),
+		}, []healthchecks.Check{})
+		if err != nil {
+			t.Fatalf("Collect: %v", err)
+		}
+		assertDays(t, "ChecksUp", got.ChecksUp, 0)
+		assertDays(t, "ChecksTotal", got.ChecksTotal, 0)
 	})
 }
 
@@ -142,23 +148,15 @@ func certError(err error) func(context.Context) (*int, error) {
 	}
 }
 
-func checksValue(up, total int) func(context.Context) ([]healthchecks.Check, error) {
-	return func(context.Context) ([]healthchecks.Check, error) {
-		checks := make([]healthchecks.Check, 0, total)
-		for i := 0; i < up; i++ {
-			checks = append(checks, healthchecks.Check{Status: "up"})
-		}
-		for i := up; i < total; i++ {
-			checks = append(checks, healthchecks.Check{Status: "down"})
-		}
-		return checks, nil
+func checkList(up, total int) []healthchecks.Check {
+	checks := make([]healthchecks.Check, 0, total)
+	for i := 0; i < up; i++ {
+		checks = append(checks, healthchecks.Check{Status: "up"})
 	}
-}
-
-func checksError(err error) func(context.Context) ([]healthchecks.Check, error) {
-	return func(context.Context) ([]healthchecks.Check, error) {
-		return nil, err
+	for i := up; i < total; i++ {
+		checks = append(checks, healthchecks.Check{Status: "down"})
 	}
+	return checks
 }
 
 func assertDays(t *testing.T, name string, got *int, want int) {
