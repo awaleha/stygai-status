@@ -73,7 +73,7 @@ func (p *Publisher) publishOnce(ctx context.Context) {
 
 	tctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	snap := p.src.Build(tctx)
-	cancel()
+	cancel() // could wait the timeout, better to end definitively
 
 	if ctx.Err() != nil {
 		return
@@ -83,7 +83,7 @@ func (p *Publisher) publishOnce(ctx context.Context) {
 		return
 	}
 
-	backoff := time.Second
+	backoff := 1 * time.Second
 	for attempt := 1; attempt <= 3; attempt++ {
 		err := p.sink.Publish(ctx, snap)
 		if err == nil {
@@ -108,7 +108,7 @@ func (p *Publisher) publishOnce(ctx context.Context) {
 	}
 }
 
-func jitter(d time.Duration) time.Duration {
+func jitter(d time.Duration) time.Duration { // keeps loops slightly out of phase
 	floor := 10 * time.Millisecond
 	if d < floor {
 		return floor
@@ -120,8 +120,8 @@ func jitter(d time.Duration) time.Duration {
 }
 
 func permanent(err error) bool {
-	var p interface {
+	var p interface { // define static type
 		Permanent() bool
 	}
-	return errors.As(err, &p) && p.Permanent()
+	return errors.As(err, &p) && p.Permanent() //match on dynamic type *kvError, which has Permanent() in it's method set 
 }
