@@ -20,19 +20,19 @@ type fakeBuilder struct {
 func (f fakeBuilder) Build(context.Context) snapshot.Snapshot { return f.snap }
 
 func testSnapshot() snapshot.Snapshot {
-	uptime := uint64(1828085)
-	health := "ONLINE"
-	last := time.Date(2026, 12, 1, 6, 2, 11, 0, time.UTC)
 	return snapshot.Snapshot{
 		Schema:      2,
 		Seq:         7,
 		GeneratedAt: time.Date(2026, 12, 1, 14, 32, 10, 0, time.UTC),
 		Version:     "test",
-		Footer: &snapshot.Footer{
-			Uptime:            &uptime,
-			PoolHealth:        &health,
-			BackupLastSuccess: &last,
-		},
+		Ticker: []snapshot.TickerStory{{
+			Key:   "machine",
+			Label: "machine",
+			Items: []snapshot.TickerItem{
+				{Key: "temp", Label: "temp", Value: "41", Unit: "°C"},
+				{Key: "cpu", Label: "cpu", Value: "4", Unit: "%"},
+			},
+		}},
 	}
 }
 
@@ -66,20 +66,14 @@ func TestStatusHandler(t *testing.T) {
 	if !got.GeneratedAt.Equal(want.GeneratedAt) {
 		t.Errorf("generated_at = %v, want %v", got.GeneratedAt, want.GeneratedAt)
 	}
-	if got.Footer == nil {
-		t.Fatal("footer = nil, want the three values")
+	if len(got.Ticker) != 1 || got.Ticker[0].Key != "machine" || len(got.Ticker[0].Items) != 2 {
+		t.Fatalf("ticker = %+v, want one machine story with two items", got.Ticker)
 	}
-	if got.Footer.Uptime == nil || *got.Footer.Uptime != *want.Footer.Uptime {
-		t.Errorf("uptime = %v, want %d", got.Footer.Uptime, *want.Footer.Uptime)
+	if got.Ticker[0].Items[0] != want.Ticker[0].Items[0] || got.Ticker[0].Items[1] != want.Ticker[0].Items[1] {
+		t.Errorf("ticker items = %+v, want %+v", got.Ticker[0].Items, want.Ticker[0].Items)
 	}
-	if got.Footer.PoolHealth == nil || *got.Footer.PoolHealth != *want.Footer.PoolHealth {
-		t.Errorf("pool_health = %v, want %q", got.Footer.PoolHealth, *want.Footer.PoolHealth)
-	}
-	if got.Footer.BackupLastSuccess == nil || !got.Footer.BackupLastSuccess.Equal(*want.Footer.BackupLastSuccess) {
-		t.Errorf("backup_last_success = %v, want %v", got.Footer.BackupLastSuccess, *want.Footer.BackupLastSuccess)
-	}
-	if strings.Contains(body, `"ticker"`) {
-		t.Errorf("body has a ticker key with a nil hook: %s", body)
+	if strings.Contains(body, `"footer"`) {
+		t.Errorf("body still carries a footer key: %s", body)
 	}
 }
 

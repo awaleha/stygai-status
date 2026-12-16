@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/awaleha/stygai-status/actions/workflows/ci.yml/badge.svg)](https://github.com/awaleha/stygai-status/actions/workflows/ci.yml)
 
-Status API for my Homepage dashboard. One Go service that answers the questions I care about on my homelab box: containers up? hardware ok? when did the last ZFS scrub run? when did the backups last succeed? Failures reach my phone through Healthchecks → ntfy.
+Status snapshot service for my homelab box (`stygai`), built for the personal site's status strip and my Homepage dashboard. One Go service collects host, pool, container, backup, certificate, photo, and site-build facts in one pass and renders them as four ticker stories: machine, hoard, care, and lore. Failures reach my phone through Healthchecks → ntfy.
 
 Written as a Go learning project — stdlib-first, gopsutil the one heavyweight dependency.
 
@@ -25,13 +25,14 @@ oldtown  == my home pc
                     ▲
       ping /start /exit (curl) from cron scripts
                     │
-   homepage ◄──customapi── stygai-status (internal network only)
-                 ├── zpool list / zpool status ──► pool stag (last/next scrub)
-                 ├── gopsutil ───────────────────► cpu, ram, disks, load
+      homepage ◄──customapi── stygai-status (internal network only)
+                 ├── zpool list / zpool status ──► pool stag (health, free, last scrub)
+                 ├── gopsutil + /proc + /sys ────► cpu, load, uptime, temp, PSI, mem, ARC
                  ├── docker socket API ──────────► containers
-                 ├── healthchecks API ─► backup set, ping counts, checks
+                 ├── healthchecks API ───────────► checks, backup set, ping history
                  ├── immich API (asset.statistics) ► photo count
-                 └── Cloudflare Pages API ─────────► site builds (production)
+                 ├── Cloudflare Pages API ────────► site builds (production)
+                 └── TLS handshake ───────────────► g cert, o cert expiry
 ```
 
 ## Endpoints
@@ -39,16 +40,29 @@ oldtown  == my home pc
 | Endpoint | What |
 |---|---|
 | `GET /healthz` | liveness |
-| `GET /api/status` | schema v2 snapshot: footer and ticker |
+| `GET /api/status` | schema 2 snapshot: envelope + ticker stories |
+
+The snapshot is `schema`, `seq`, `generated_at`, `version`, and the `ticker` array. Four stories, up to five items each: `machine` (temp, pressure, load, ram, cpu), `hoard` (pool, free, arc, photos, containers), `care` (archive, scrub, g cert, o cert, checks), `lore` (up, epoch, backups, streak, builds).
 
 ## Quickstart
 
-`HC_URL`/`HC_KEY` (Healthchecks read key), `HC_RW_KEY` (read-write key for ping history), and `IMMICH_URL`/`IMMICH_KEY` (Immich API key) are optional. Without the read key the backup set and checks items are omitted; `HC_RW_KEY` enables the lore `backups` count and `streak` from ping history, while archive and the footer still work without it. The Immich key needs only `asset.statistics`; inside the compose network the URL is `http://immich_server:2283`. `CF_API_TOKEN` (Cloudflare Pages:Read), `CF_ACCOUNT_ID`, and `CF_PAGES_PROJECT` (`personal-website`) add the lore `builds` count: one GET to the Pages deployments endpoint with `env=production&per_page=1`, reading `result_info.total_count`; omit any of the three and `builds` is left out. `notify` needs `NTFY_URL`, plus `NTFY_TOKEN` if the topic requires auth. See `.env.example`.
+`HC_URL` and `HC_RW_KEY` (Healthchecks read-write key) add the checks, backup set, and lore `backups`/`streak` items. `IMMICH_URL`/`IMMICH_KEY` adds the hoard `photos` count; the key needs only `asset.statistics`, and inside the compose network the URL is `http://immich_server:2283`. `CF_API_TOKEN` (Cloudflare Pages:Read), `CF_ACCOUNT_ID`, and `CF_PAGES_PROJECT` (`personal-website`) add the lore `builds` count: one GET to the Pages deployments endpoint with `env=production&per_page=1`, reading `result_info.total_count`. `CERT_G_ADDR`/`CERT_G_NAME` and `CERT_O_ADDR`/`CERT_O_NAME` add the care `g_cert` and `o_cert` expiry days for the grey-cloud wildcard and orange-cloud edge certs. `CF_KV_NAMESPACE_ID` and `CF_KV_API_TOKEN` (Workers KV Storage:Edit) are required with `-publish`/`-publish-once`; `CF_ACCOUNT_ID` is shared with Pages. Omit a source's env and its items are left out. `notify` needs `NTFY_URL`, plus `NTFY_TOKEN` if the topic requires auth. See `.env.example`.
 
 ```sh
-go run ./cmd/stygai-status            # API on :8082
+go run ./cmd/stygai-status            # API on :9798
 go run ./cmd/notify --topic alerts "backup done"
 ```
+
+## Flags
+
+| Flag | What |
+|---|---|
+| `-port` | listen port (default 9798, or `STYGAI_STATUS_PORT`) |
+| `-publish` | publish snapshots to Cloudflare KV |
+| `-publish-every` | publish cadence (default 120s) |
+| `-publish-once` | publish one snapshot and exit |
+| `-version` | print version and commit |
+| `healthcheck` | positional: GET `/healthz` on loopback and exit |
 
 Docker compose:
 
@@ -61,6 +75,7 @@ services:
       - HOST_PROC=/host/proc
       - HOST_SYS=/host/sys
       - HOST_MACHINE_ID=/host/machine-id
+      - STYGAI_STATUS_PORT=9798
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
@@ -80,6 +95,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 10s
 
 networks:
   homepage_default:
@@ -90,12 +106,8 @@ networks:
 
 It joins the homepage and `traefik_proxy` networks; the API publishes no host ports. `make build` and `make test` cover the rest.
 
-## Screenshots
-
-![Homepage dashboard with zfs, system, and backups widgets](screenshots/finished-homepage-widgets.png)
-
 ## Security notes
 
 - Tailnet-only. The API publishes no host ports — it lives on the internal docker network; Homepage fetches it server-side.
 - No auth on the API itself. Access control is the tailnet plus the internal network.
-- Docker socket mounted read-only; Healthchecks, Immich, and Cloudflare use read-only API keys, and the Immich key carries only `asset.statistics`.
+- Docker socket mounted read-only; Healthchecks, Immich, and Cloudflare Pages use read-only API keys, and the Immich key carries only `asset.statistics`. The KV publisher uses a separate Workers KV Storage:Edit token.

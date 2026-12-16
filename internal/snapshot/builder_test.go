@@ -89,6 +89,12 @@ func TestBuildOnePass(t *testing.T) {
 		},
 	}, testLogger())
 
+	var gotRaw Raw
+	b.Ticker = func(raw Raw) []TickerStory {
+		gotRaw = raw
+		return []TickerStory{{Key: "machine", Label: "machine", Items: []TickerItem{{Key: "cpu", Label: "cpu", Value: "4", Unit: "%"}}}}
+	}
+
 	snap := b.Build(context.Background())
 
 	for _, name := range []string{"checks", "host", "system", "zfs", "backups", "history", "docker", "care", "library", "site"} {
@@ -111,11 +117,14 @@ func TestBuildOnePass(t *testing.T) {
 		}
 	}
 
-	if snap.Footer == nil || snap.Footer.BackupLastSuccess == nil {
-		t.Fatalf("footer backup_last_success missing: %+v", snap.Footer)
+	if gotRaw.Backups == nil || gotRaw.Backups.LastSuccess == nil {
+		t.Fatalf("ticker raw backup_last_success missing: %+v", gotRaw.Backups)
 	}
-	if !snap.Footer.BackupLastSuccess.Equal(last) {
-		t.Errorf("backup_last_success = %v, want %v", snap.Footer.BackupLastSuccess, last)
+	if !gotRaw.Backups.LastSuccess.Equal(last) {
+		t.Errorf("backup_last_success = %v, want %v", gotRaw.Backups.LastSuccess, last)
+	}
+	if snap.Empty() || len(snap.Ticker) != 1 {
+		t.Fatalf("snapshot Empty=%v ticker=%d, want one story", snap.Empty(), len(snap.Ticker))
 	}
 }
 

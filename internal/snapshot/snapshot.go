@@ -7,14 +7,7 @@ type Snapshot struct {
 	Seq         uint64        `json:"seq"`
 	GeneratedAt time.Time     `json:"generated_at"`
 	Version     string        `json:"version"`
-	Footer      *Footer       `json:"footer"`
 	Ticker      []TickerStory `json:"ticker,omitempty"`
-}
-
-type Footer struct {
-	Uptime            *uint64    `json:"uptime"`
-	PoolHealth        *string    `json:"pool_health"`
-	BackupLastSuccess *time.Time `json:"backup_last_success"`
 }
 
 type TickerItem struct {
@@ -32,12 +25,5 @@ type TickerStory struct {
 }
 
 func (s Snapshot) Empty() bool {
-	return s.Footer.Empty() && len(s.Ticker) == 0
-}
-
-func (f *Footer) Empty() bool {
-	if f == nil {
-		return true
-	}
-	return f.Uptime == nil && f.PoolHealth == nil && f.BackupLastSuccess == nil
+	return len(s.Ticker) == 0
 }

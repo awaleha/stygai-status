@@ -179,32 +179,9 @@ func (b *Builder) collect(ctx context.Context) Raw {
 	return r
 }
 
-func projectFooter(raw Raw) *Footer {
-	// system -> uptime; zfs -> pool_health; backup -> backup_last_success
-	// any survived -> &Footer{}; none -> nil
-	f := &Footer{}
-	if raw.System != nil {
-		u := raw.System.Uptime
-		f.Uptime = &u
-	}
-	if raw.ZFS != nil {
-		z := raw.ZFS.Health
-		f.PoolHealth = &z
-	}
-	if raw.Backups != nil && raw.Backups.LastSuccess != nil {
-		t := raw.Backups.LastSuccess.UTC()
-		f.BackupLastSuccess = &t
-	}
-	if f.Empty() {
-		f = nil
-	}
-	return f
-}
-
 func (b *Builder) Build(ctx context.Context) Snapshot {
 	raw := b.collect(ctx)
 	s := Snapshot{Schema: 2, Seq: b.seq.Add(1), GeneratedAt: time.Now().UTC(), Version: b.version}
-	s.Footer = projectFooter(raw)
 	if b.Ticker != nil {
 		s.Ticker = b.Ticker(raw)
 	}
