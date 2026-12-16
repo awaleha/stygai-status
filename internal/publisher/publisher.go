@@ -123,5 +123,5 @@ func permanent(err error) bool {
 	var p interface { // define static type
 		Permanent() bool
 	}
-	return errors.As(err, &p) && p.Permanent() //match on dynamic type *kvError, which has Permanent() in it's method set 
+	return errors.As(err, &p) && p.Permanent() //match on dynamic type *kvError, which has Permanent() in it's method set
 }

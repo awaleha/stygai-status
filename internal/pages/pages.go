@@ -46,10 +46,10 @@ func New(baseURL, account, project, token string) *Client {
 }
 
 func (c *Client) deploymentsPage(ctx context.Context, page, perPage int) (deploymentsResponse, error) {
-	
+
 	u := fmt.Sprintf("%s/accounts/%s/pages/projects/%s/deployments?env=production&page=%d&per_page=%d",
 		c.baseURL, c.account, c.project, page, perPage)
-		
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return deploymentsResponse{}, fmt.Errorf("pages: creating request: %w", err)

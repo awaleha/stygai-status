@@ -35,6 +35,9 @@ func daysUntil(notAfter, now time.Time) int {
 }
 
 func DaysFor(addr, serverName string) func(context.Context) (*int, error) {
+	if addr == "" || serverName == "" {
+		return func(context.Context) (*int, error) { return nil, nil }
+	}
 	return func(ctx context.Context) (*int, error) {
 		return Days(ctx, addr, serverName)
 	}

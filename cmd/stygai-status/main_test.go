@@ -38,10 +38,10 @@ func testSnapshot() snapshot.Snapshot {
 
 func TestStatusHandler(t *testing.T) {
 	want := testSnapshot()
-	handler := statusHandler(fakeBuilder{snap: want})
+	handler := newMux(fakeBuilder{snap: want})
 
 	rec := httptest.NewRecorder()
-	handler(rec, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/status", nil))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
