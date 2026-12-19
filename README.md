@@ -46,6 +46,10 @@ oldtown  == my home pc
 
 The snapshot is `schema`, `seq`, `generated_at`, `version`, and the `ticker` array. Four stories, up to five items each: `machine` (temp, pressure, load, ram, cpu), `hoard` (pool, free, arc, photos, containers), `care` (archive, scrub, g cert, o cert, checks), `lore` (up, epoch, backups, streak, builds).
 
+## Cloudflare KV and Worker
+
+With `-publish`, the publisher writes the snapshot to Cloudflare KV namespace `stygai-status`, key `status` (outbound HTTPS only; no inbound route to stygai). A Worker in the site repo (`worker/status-live/` in `crt-homepage`) serves that KV value at `https://awalehassan.com/api/status-live` with `cache-control: public, max-age=30`. The site bakes `/api/status` from the Worker at build time and falls back to `public/status.json`; Homepage reads the internal flat view at `/api/homepage`. The Worker needs only KV read; the publisher uses its own `CF_KV_API_TOKEN` (Workers KV Storage:Edit), separate from the Pages `CF_API_TOKEN`.
+
 ## Quickstart
 
 `HC_URL` and `HC_RW_KEY` (Healthchecks read-write key) add the checks, backup set, and lore `backups`/`streak` items. `IMMICH_URL`/`IMMICH_KEY` adds the hoard `photos` count; the key needs only `asset.statistics`, and inside the compose network the URL is `http://immich_server:2283`. `CF_API_TOKEN` (Cloudflare Pages:Read), `CF_ACCOUNT_ID`, and `CF_PAGES_PROJECT` (`personal-website`) add the lore `builds` count: one GET to the Pages deployments endpoint with `env=production&per_page=1`, reading `result_info.total_count`. `CERT_G_ADDR`/`CERT_G_NAME` and `CERT_O_ADDR`/`CERT_O_NAME` add the care `g_cert` and `o_cert` expiry days for the grey-cloud wildcard and orange-cloud edge certs. `CF_KV_NAMESPACE_ID` and `CF_KV_API_TOKEN` (Workers KV Storage:Edit) are required with `-publish`/`-publish-once`; `CF_ACCOUNT_ID` is shared with Pages. Omit a source's env and its items are left out. `notify` needs `NTFY_URL`, plus `NTFY_TOKEN` if the topic requires auth. See `.env.example`.
