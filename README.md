@@ -40,7 +40,9 @@ oldtown  == my home pc
 | Endpoint | What |
 |---|---|
 | `GET /healthz` | liveness |
-| `GET /api/status` | schema 2 snapshot: envelope + ticker stories |
+| `GET /api/status` | schema 2 snapshot: envelope + ticker stories; the last successfully published snapshot when `-publish` is on |
+| `GET /api/homepage` | flat ticker view for Homepage: `story_item` keys, `generated_at`, `age` |
+| `GET /api/v2/publisher` | publisher loop status: enabled, last attempt/success/error, seq |
 
 The snapshot is `schema`, `seq`, `generated_at`, `version`, and the `ticker` array. Four stories, up to five items each: `machine` (temp, pressure, load, ram, cpu), `hoard` (pool, free, arc, photos, containers), `care` (archive, scrub, g cert, o cert, checks), `lore` (up, epoch, backups, streak, builds).
 
