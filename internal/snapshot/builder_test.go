@@ -171,8 +171,17 @@ func TestBuildChecksFailure(t *testing.T) {
 		},
 	}, testLogger())
 
-	raw := b.collect(context.Background())
+	var hookRaw Raw
+	b.Ticker = func(r Raw) []TickerStory {
+		hookRaw = r
+		return []TickerStory{{Key: "machine", Label: "machine"}}
+	}
+	snap := b.Build(context.Background())
+	raw := hookRaw
 
+	if snap.Empty() || len(snap.Ticker) != 1 {
+		t.Errorf("snapshot Empty=%v ticker=%d, want one story", snap.Empty(), len(snap.Ticker))
+	}
 	if raw.Backups != nil || raw.History != nil {
 		t.Errorf("checks failed but backups=%v history=%v, want both nil", raw.Backups, raw.History)
 	}
@@ -241,8 +250,17 @@ func TestBuildChecksEmpty(t *testing.T) {
 		},
 	}, testLogger())
 
-	raw := b.collect(context.Background())
+	var hookRaw Raw
+	b.Ticker = func(r Raw) []TickerStory {
+		hookRaw = r
+		return []TickerStory{{Key: "machine", Label: "machine"}}
+	}
+	snap := b.Build(context.Background())
+	raw := hookRaw
 
+	if snap.Empty() || len(snap.Ticker) != 1 {
+		t.Errorf("snapshot Empty=%v ticker=%d, want one story", snap.Empty(), len(snap.Ticker))
+	}
 	if checksCalls != 1 {
 		t.Errorf("Checks called %d times, want 1", checksCalls)
 	}
@@ -258,5 +276,105 @@ func TestBuildChecksEmpty(t *testing.T) {
 	}
 	if raw.Care.ChecksTotal == nil || *raw.Care.ChecksTotal != 0 {
 		t.Errorf("ChecksTotal = %v, want 0", raw.Care.ChecksTotal)
+	}
+}
+
+func TestSnapshotEmpty(t *testing.T) {
+	cases := []struct {
+		name string
+		snap Snapshot
+		want bool
+	}{
+		{"zero value", Snapshot{}, true},
+		{"nil ticker", Snapshot{Schema: 2, Seq: 1}, true},
+		{"empty ticker slice", Snapshot{Ticker: []TickerStory{}}, true},
+		{"one story", Snapshot{Ticker: []TickerStory{{Key: "machine"}}}, false},
+		{"story with no items", Snapshot{Ticker: []TickerStory{{Key: "machine", Items: nil}}}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.snap.Empty(); got != tc.want {
+				t.Errorf("Empty() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func okDeps(checks []healthchecks.Check) Deps {
+	return Deps{
+		Checks: func(context.Context) ([]healthchecks.Check, error) { return checks, nil },
+		Host:   func(context.Context) (host.Stats, error) { return host.Stats{}, nil },
+		System: func() (system.Stats, error) { return system.Stats{}, nil },
+		ZFS:    func(context.Context) (zfs.Pool, error) { return zfs.Pool{}, nil },
+		Backups: func(context.Context, []healthchecks.Check) (backup.Stats, error) {
+			return backup.Stats{}, nil
+		},
+		History: func(context.Context, []healthchecks.Check) (backup.History, error) {
+			return backup.History{}, nil
+		},
+		Docker:  func(context.Context) ([]docker.Container, error) { return nil, nil },
+		Care:    func(context.Context, []healthchecks.Check) (care.Stats, error) { return care.Stats{}, nil },
+		Library: func(context.Context) (immich.Stats, error) { return immich.Stats{}, nil },
+		Site:    func(context.Context) (pages.Stats, error) { return pages.Stats{}, nil },
+	}
+}
+
+func TestBuildNilTickerIsEmpty(t *testing.T) {
+	b := NewBuilder("test", okDeps([]healthchecks.Check{}), testLogger())
+
+	snap := b.Build(context.Background())
+
+	if !snap.Empty() {
+		t.Errorf("Empty() = false with nil Ticker hook, ticker=%+v", snap.Ticker)
+	}
+	if len(snap.Ticker) != 0 {
+		t.Errorf("ticker = %+v, want empty", snap.Ticker)
+	}
+	if snap.Schema != 2 || snap.Seq != 1 || snap.Version != "test" {
+		t.Errorf("envelope = schema %d seq %d version %q, want 2/1/test", snap.Schema, snap.Seq, snap.Version)
+	}
+	if snap.GeneratedAt.IsZero() {
+		t.Error("GeneratedAt = zero, want set")
+	}
+}
+
+func TestBuildTickerHookGetsRaw(t *testing.T) {
+	checks := []healthchecks.Check{{Name: "backup", UUID: "u1", Tags: "backup", Status: "up"}}
+	b := NewBuilder("test", okDeps(checks), testLogger())
+
+	var got Raw
+	b.Ticker = func(raw Raw) []TickerStory {
+		got = raw
+		return []TickerStory{{
+			Key:   "machine",
+			Label: "machine",
+			Items: []TickerItem{{Key: "cpu", Label: "cpu", Value: "4", Unit: "%"}},
+		}}
+	}
+
+	snap := b.Build(context.Background())
+
+	if snap.Empty() || len(snap.Ticker) != 1 || snap.Ticker[0].Key != "machine" {
+		t.Fatalf("ticker = %+v, want one machine story", snap.Ticker)
+	}
+	if snap.Ticker[0].Items[0].Key != "cpu" || snap.Ticker[0].Items[0].Value != "4" {
+		t.Errorf("ticker item = %+v, want cpu=4", snap.Ticker[0].Items[0])
+	}
+	if got.Host == nil || got.System == nil || got.ZFS == nil {
+		t.Errorf("raw host/system/zfs missing: %+v", got)
+	}
+	if !got.DockerOK {
+		t.Error("raw DockerOK = false, want true")
+	}
+	if got.Backups == nil || got.History == nil {
+		t.Errorf("raw backups=%v history=%v, want both set when checks exist", got.Backups, got.History)
+	}
+	if got.Care == nil || got.Library == nil || got.Site == nil {
+		t.Errorf("raw care=%v library=%v site=%v, want all set", got.Care, got.Library, got.Site)
+	}
+
+	next := b.Build(context.Background())
+	if next.Seq != 2 {
+		t.Errorf("second Build Seq = %d, want 2", next.Seq)
 	}
 }
