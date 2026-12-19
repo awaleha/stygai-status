@@ -22,9 +22,12 @@ import (
 	"github.com/awaleha/stygai-status/internal/cert"
 	"github.com/awaleha/stygai-status/internal/docker"
 	"github.com/awaleha/stygai-status/internal/healthchecks"
+	"github.com/awaleha/stygai-status/internal/homepage"
 	"github.com/awaleha/stygai-status/internal/host"
 	"github.com/awaleha/stygai-status/internal/immich"
+	"github.com/awaleha/stygai-status/internal/kv"
 	"github.com/awaleha/stygai-status/internal/pages"
+	"github.com/awaleha/stygai-status/internal/publisher"
 	"github.com/awaleha/stygai-status/internal/snapshot"
 	"github.com/awaleha/stygai-status/internal/system"
 	"github.com/awaleha/stygai-status/internal/ticker"
@@ -76,9 +79,43 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	builder := newBuilder(cfg, version, slog.Default())
+	sink := kv.New("https://api.cloudflare.com/client/v4", cfg.accountID, cfg.namespaceID, "status", cfg.kvToken)
+
+	if opts.publishOnce {
+		tctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		snap := builder.Build(tctx)
+		cancel()
+		if snap.Empty() {
+			return fmt.Errorf("empty snapshot")
+		}
+		if err := sink.Publish(ctx, snap); err != nil {
+			return fmt.Errorf("publishing snapshot: %w", err)
+		}
+		slog.Info("published once")
+		return nil
+	}
+
+	latest := &publisher.Latest{}
+	var pub *publisher.Publisher
+	var pubDone chan struct{}
+	if opts.publish {
+		pub = publisher.New(opts.publishEvery, builder, sink, latest, slog.Default())
+		pubDone = make(chan struct{})
+		go func() {
+			defer close(pubDone)
+			pub.Run(ctx)
+		}()
+	}
+
+	var pubStatus publisherStatus = publisher.Disabled{}
+	if pub != nil {
+		pubStatus = pub
+	}
+	allowBuild := !opts.publish
+
 	srv := &http.Server{
 		Addr:              ":" + strconv.Itoa(opts.port),
-		Handler:           withRequestLog(newMux(builder)),
+		Handler:           withRequestLog(newMux(builder, latest, pubStatus, allowBuild)),
 		ReadHeaderTimeout: 5 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
@@ -100,9 +137,83 @@ func run(ctx context.Context, args []string) error {
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("server: %w", err)
 	}
-	<-done
 
+	<-done
+	if pubDone != nil {
+		<-pubDone
+	}
 	return nil
+}
+
+type latestSnapshot interface {
+	Get() (snapshot.Snapshot, bool)
+}
+
+func statusHandler(b snapshotBuilder, latest latestSnapshot, allowBuild bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+
+		if s, ok := latest.Get(); ok {
+			w.WriteHeader(http.StatusOK)
+			json.NewEncoder(w).Encode(s)
+		} else if allowBuild {
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			defer cancel()
+			s := b.Build(ctx)
+			w.WriteHeader(http.StatusOK)
+			json.NewEncoder(w).Encode(s)
+		} else {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"error":"no published snapshot"}`))
+		}
+	}
+}
+
+func homepageHandler(b snapshotBuilder, latest latestSnapshot, allowBuild bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+
+		if s, ok := latest.Get(); ok {
+			w.WriteHeader(http.StatusOK)
+			json.NewEncoder(w).Encode(homepage.View(s, time.Now()))
+		} else if allowBuild {
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			defer cancel()
+			s := b.Build(ctx)
+			w.WriteHeader(http.StatusOK)
+			json.NewEncoder(w).Encode(homepage.View(s, time.Now()))
+		} else {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"error":"no published snapshot"}`))
+		}
+	}
+
+}
+
+func newMux(snap snapshotBuilder, latest latestSnapshot, pub publisherStatus, allowBuild bool) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("GET /api/status", statusHandler(snap, latest, allowBuild))
+	mux.HandleFunc("GET /api/homepage", homepageHandler(snap, latest, allowBuild))
+	mux.HandleFunc("GET /api/v2/publisher", publisherStatusHandler(pub))
+	return mux
+}
+
+type publisherStatus interface {
+	Status() publisher.Status
+}
+
+func publisherStatusHandler(p publisherStatus) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(p.Status())
+	}
 }
 
 type options struct {
@@ -287,21 +398,4 @@ func withRequestLog(next http.Handler) http.Handler {
 
 type snapshotBuilder interface {
 	Build(ctx context.Context) snapshot.Snapshot
-}
-
-func newMux(snap snapshotBuilder) *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte("ok"))
-	})
-	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		defer cancel()
-		s := snap.Build(ctx)
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(s)
-	})
-	return mux
 }

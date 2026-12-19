@@ -11,6 +11,10 @@ import (
 	"github.com/awaleha/stygai-status/internal/snapshot"
 )
 
+type Disabled struct{}
+
+func (Disabled) Status() Status { return Status{Enabled: false} }
+
 type Source interface {
 	Build(ctx context.Context) snapshot.Snapshot
 }
@@ -45,6 +49,23 @@ type Publisher struct {
 	sink   Sink
 	latest *Latest
 	log    *slog.Logger
+
+	mu     sync.Mutex
+	status Status
+}
+
+func (p *Publisher) Status() Status {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.status
+}
+
+type Status struct {
+	Enabled     bool       `json:"enabled"`
+	LastAttempt *time.Time `json:"last_attempt,omitempty"`
+	LastSuccess *time.Time `json:"last_success,omitempty"`
+	LastError   string     `json:"last_error,omitempty"`
+	Seq         uint64     `json:"seq"`
 }
 
 func New(every time.Duration, src Source, sink Sink, latest *Latest, log *slog.Logger) *Publisher {
@@ -54,6 +75,7 @@ func New(every time.Duration, src Source, sink Sink, latest *Latest, log *slog.L
 		sink:   sink,
 		latest: latest,
 		log:    log,
+		status: Status{Enabled: true},
 	}
 }
 
@@ -83,15 +105,33 @@ func (p *Publisher) publishOnce(ctx context.Context) {
 		return
 	}
 
+	start := time.Now()
+	p.mu.Lock()
+	p.status.LastAttempt = &start
+	p.mu.Unlock()
+
 	backoff := 1 * time.Second
 	for attempt := 1; attempt <= 3; attempt++ {
 		err := p.sink.Publish(ctx, snap)
 		if err == nil {
 			p.latest.Set(snap)
 			p.log.Info("published", "seq", snap.Seq, "attempt", attempt)
+
+			success := time.Now()
+			p.mu.Lock()
+			p.status.LastSuccess = &success
+			p.status.Seq = snap.Seq
+			p.status.LastError = ""
+			p.mu.Unlock()
+
 			return
 		}
+
 		p.log.Warn("publish failed", "seq", snap.Seq, "attempt", attempt, "err", err)
+		p.mu.Lock()
+		p.status.LastError = err.Error()
+		p.mu.Unlock()
+
 		if permanent(err) {
 			return
 		}
@@ -99,6 +139,7 @@ func (p *Publisher) publishOnce(ctx context.Context) {
 			p.log.Error("publish failed, giving up on this snapshot", "seq", snap.Seq, "err", err)
 			return
 		}
+
 		select {
 		case <-ctx.Done():
 			return
